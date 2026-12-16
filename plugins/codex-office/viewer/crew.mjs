@@ -33,24 +33,35 @@ export function codexProfile(snapshot) {
   const status = reviewVisit?.reviewing ? 'reviewing' : working ? 'working' : 'idle';
   const board = checklist ?? { title: snapshot.assignment?.title || (working ? 'Office update' : 'No current task'),
     state: working ? 'active' : 'queued', tasks: [] };
+  const detail = snapshot.detail?.trim().split('\n').at(-1)?.trim();
+  const activity = detail && detail !== board.title ? detail : '';
   const message = board.tasks.map(row => marks[row.state] + '  ' + row.title).join('\n');
   return { id: 'codex', name: 'Codex', role: 'Orchestrator', pace: codexPace, status,
-    task: '', meeting: snapshot.meeting, preview: { kind: 'dispatch', title: 'Tasks', headline: board.title, message, board } };
+    task: activity, meeting: snapshot.meeting, preview: { kind: 'dispatch', title: 'Tasks', headline: board.title, message,
+      board: { ...board, activity } } };
 }
 
 function taskList(surface, board) {
   const list = element('div', '', 'crew-checklist');
   const rows = board.tasks.slice();
+  const limit = board.activity ? 4 : 5;
   // Prioritize unfinished work on a small monitor. The open desk shows every row.
-  if (rows.length > 5) {
+  if (rows.length > limit) {
     rows.sort((a, b) => Number(a.state === 'done') - Number(b.state === 'done'));
-    const extra = rows.splice(4);
+    const extra = rows.splice(limit - 1);
     rows.push({ state: extra[0].state, title: '+' + extra.length + ' more' });
   }
+  if (board.activity) rows.unshift({ state: 'activity', title: board.activity });
   list.style.setProperty('--rows', rows.length + 1);
   for (const [index, item] of [board, ...rows].entries()) {
     const row = element(index ? 'div' : 'strong');
     row.dataset.state = item.state;
+    if (item.state === 'activity') {
+      row.title = item.title;
+      row.append(element('span', board.state === 'active' ? 'Now' : 'Last'), element('span', item.title));
+      list.append(row);
+      continue;
+    }
     const mark = element('span', marks[item.state]);
     mark.setAttribute('aria-label', states[item.state]);
     row.title = item.title + ' · ' + states[item.state];
@@ -273,6 +284,127 @@ function priceBadge(person, node, pay) {
   }
 }
 
+const moodIconArt = {
+  happy: {
+    face: '#ffe189',
+    cheek: '#b38046',
+    mouth: 'M5.9 10.1Q9 14.6 12.1 10.1',
+    label: 'Above the team average',
+  },
+  neutral: {
+    face: '#f3debd',
+    cheek: '#c09f91',
+    mouth: 'M6.55 11.2h4.9',
+    label: 'Near the team average or awaiting reviews',
+  },
+  sad: {
+    face: '#ffcab5',
+    cheek: '#ac5156',
+    mouth: 'M5.9 12.35Q9 7.85 12.1 12.35',
+    label: 'Below the team average',
+  },
+};
+
+function moodIcon(mood) {
+  const { face, cheek, mouth } = Object.hasOwn(moodIconArt, mood)
+    ? moodIconArt[mood]
+    : moodIconArt.neutral;
+
+  function svgElement(tag, attributes = {}) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [name, value] of Object.entries(attributes)) {
+      node.setAttribute(name, value);
+    }
+    return node;
+  }
+
+  const icon = svgElement('svg', {
+    viewBox: '0 0 18 18',
+    width: '18', height: '18', 'aria-hidden': 'true',
+  });
+  icon.append(
+    svgElement('circle', {
+      cx: '9', cy: '9', r: '7', fill: face,
+      stroke: '#493648', 'stroke-width': '1.35',
+    }),
+    svgElement('path', {
+      d: 'M7.1 4.65Q9 3.8 10.9 4.65',
+      fill: 'none', stroke: '#fff1c8', 'stroke-linecap': 'round',
+    }),
+    svgElement('circle', { cx: '4.85', cy: '9.35', r: '.62', fill: cheek }),
+    svgElement('circle', { cx: '13.15', cy: '9.35', r: '.62', fill: cheek }),
+    svgElement('path', {
+      d: 'M6.4 6.85v.65 M11.6 6.85v.65 ' + mouth,
+      fill: 'none', stroke: '#493648', 'stroke-width': '1.35',
+      'stroke-linecap': 'round',
+    }),
+  );
+  return icon;
+}
+
+function drawMood(button, person) {
+  const mood = Object.hasOwn(moodIconArt, person.mood) ? person.mood : 'neutral';
+  if (button.dataset.mood !== mood) {
+    button.dataset.mood = mood;
+    button.replaceChildren(moodIcon(mood));
+  }
+  button.title = 'View performance · ' + moodIconArt[mood].label;
+  button.setAttribute('aria-label', 'View performance for ' + person.name + ' · ' + moodIconArt[mood].label);
+}
+
+const average = p => p.reviewCount > 0 && Number.isFinite(p.usefulness) ? p.usefulness / p.reviewCount : null;
+const shown = value => value == null ? '—' : value.toFixed(2);
+
+function performanceDetails(person, roster) {
+  const ownAverage = average(person);
+  const peerMean = person.peerAverage;
+  const body = element('div', '', 'performance-details');
+  const stats = element('dl', '', 'performance-stats');
+  const addStat = (label, value) => {
+    const item = element('div');
+    item.append(element('dt', label), element('dd', value));
+    stats.append(item);
+  };
+  addStat('Score', person.usefulness ?? 0);
+  addStat('Reviews', person.reviewCount ?? 0);
+  addStat('Pts / review', shown(ownAverage));
+
+  const comparison = element('p', '', 'performance-gap');
+  if (ownAverage == null) comparison.textContent = 'Waiting for the first graded review.';
+  else if (peerMean == null) comparison.textContent = 'No coworkers have been reviewed yet.';
+  else {
+    const gap = ownAverage - peerMean;
+    const label = Math.abs(gap) < .005 ? 'Level with' : shown(Math.abs(gap)) + (gap > 0 ? ' above' : ' below');
+    comparison.append(element('strong', label), ' the coworker average of ' + shown(peerMean) + '.');
+  }
+  body.append(stats, comparison);
+  if (person.lastVerdict?.text) {
+    body.append(element('p', 'Last grade · ' + person.lastVerdict.text, 'performance-verdict'));
+  }
+  if (person.checkInCount) {
+    body.append(element('p', 'Performance check-ins · ' + person.checkInCount, 'performance-verdict'));
+  }
+
+  const headings = element('h3', '', 'performance-heading');
+  headings.append(element('span', 'Team'), element('span', 'Reviews'), element('span', 'Pts / review'));
+  const list = element('ul', '', 'performance-peers');
+  const sorted = [...roster].sort((a, b) => (average(b) ?? -Infinity) - (average(a) ?? -Infinity));
+  for (const peer of sorted) {
+    const row = element('li');
+    if (peer.id === person.id) row.className = 'performance-selected';
+    const name = element('span');
+    name.append(headshot(peer), element('b', peer.name));
+    row.append(name, element('span', peer.reviewCount ?? 0), element('strong', shown(average(peer))));
+    list.append(row);
+  }
+  body.append(headings, list);
+  return body;
+}
+
+function warningText(value, fallback) {
+  return typeof value === 'string' && value.trim() ? value : fallback;
+}
+
 export class CrewCards {
   constructor(grid, { openDesk, floor } = {}) {
     this.grid = grid;
@@ -296,12 +428,25 @@ export class CrewCards {
     const identity = element('div', '', 'crew-identity');
     const heading = element('h3');
     const name = element('span', '', 'crew-name');
-    heading.append(name);
+    const warning = element('button', '!', 'crew-warning');
+    warning.type = 'button';
+    warning.hidden = true;
+    warning.title = 'Read performance warning';
+    warning.setAttribute('aria-label', warning.title + ' for ' + person.name);
+    warning.setAttribute('aria-haspopup', 'dialog');
+    warning.addEventListener('click', () => this.openNote(person.id, 'warning'));
+    heading.append(name, warning);
     const role = element('p');
     identity.append(heading, role);
     header.append(headshot(person), identity);
     const total = element('span', '', 'token-total');
-    header.append(total);
+    const score = person.id !== 'codex' ? element('button', '', 'crew-score') : null;
+    if (score) {
+      score.type = 'button';
+      score.setAttribute('aria-haspopup', 'dialog');
+      score.addEventListener('click', () => this.openNote(person.id, 'score'));
+      header.append(score);
+    }
     const rate = this.openDesk ? element('span', '', 'crew-rate') : null;
     if (rate) header.append(rate);
     const bezel = element('div', '', 'crew-monitor');
@@ -309,7 +454,7 @@ export class CrewCards {
     const screenType = element('span');
     const light = element('span', '', 'crew-power');
     light.setAttribute('aria-hidden', 'true');
-    screenHeader.append(screenType, light);
+    screenHeader.append(screenType, total, light);
     const surface = element('div', '', 'crew-screen');
     this.screenSize.observe(surface);
     bezel.append(screenHeader, surface);
@@ -333,16 +478,19 @@ export class CrewCards {
     const caption = element('div', '', 'crew-caption');
     caption.append(foot, task);
     card.append(header, bezel, caption);
-    return { card, name, role, rate, total, surface, screenType, current, thought, paper, task, lastPreview: undefined };
+    return { card, name, warning, score, role, rate, total, surface, screenType, current, thought, paper, task, lastPreview: undefined };
   }
 
   update(node, person, motion) {
     node.total.hidden = person.tokens == null;
     if (!node.total.hidden) {
-      node.total.textContent = tokenFormat.format(person.tokens);
+      node.total.textContent = tokenFormat.format(person.tokens) + ' tokens';
       node.total.title = person.tokens.toLocaleString('en') + ' tokens';
       node.total.setAttribute('aria-label', node.total.title);
     }
+    node.warning.hidden = !person.warning;
+    node.warning.setAttribute('aria-label', node.warning.title + ' for ' + person.name);
+    if (node.score) drawMood(node.score, person);
     node.name.textContent = person.name;
     node.name.title = person.name;
     node.role.textContent = person.role;
@@ -350,7 +498,7 @@ export class CrewCards {
     if (node.rate) priceBadge(person, node.rate, motion?.payFor(person.id));
     if (node.rate) node.rate.hidden = !person.tier;
     node.card.style.setProperty('--typing-rate', workSpeed(person.pace));
-    node.task.textContent = person.task || '';
+    node.task.textContent = person.id === 'codex' ? '' : person.task || '';
     node.task.hidden = !node.task.textContent;
     node.task.title = node.task.textContent;
     node.paper.hidden = !person.printed;
@@ -380,7 +528,98 @@ export class CrewCards {
     }
   }
 
-  sync(people, motion) {
+  // Warnings and scorecards share one dialog, with the same keyboard and focus behavior.
+  openNote(id, kind) {
+    const trigger = this.cards.get(id)?.[kind];
+    if (this.refreshNote || !trigger?.isConnected || trigger.hidden) return;
+    const scores = kind === 'score';
+    const dialog = element('dialog', '', 'crew-note');
+    const header = element('div', '', 'crew-note-head');
+    const mark = element('span', scores ? '' : '!', scores ? 'crew-note-face' : 'crew-note-mark');
+    mark.setAttribute('aria-hidden', 'true');
+    const title = element('h2');
+    const subtitle = element('p');
+    const heading = element('div');
+    heading.append(title, subtitle);
+    const close = element('button', '×', 'crew-note-close');
+    close.type = 'button';
+    close.autofocus = true;
+    close.setAttribute('aria-label', scores ? 'Close performance details' : 'Close warning note');
+    header.append(mark, heading, close);
+    const content = element('div');
+    dialog.append(header, content);
+
+    let lastKey;
+    const refresh = () => {
+      const node = this.cards.get(id);
+      if (node?.[kind] !== trigger || !trigger.isConnected || trigger.hidden) {
+        dialog.close();
+        return;
+      }
+      const person = node.person;
+      const warning = person.warning ?? {};
+      const roster = [...this.cards.values()].map(item => item.person).filter(p => p.id !== 'codex');
+      const key = JSON.stringify(scores
+        ? [this.reviewError, roster.map(p => [p.id, p.name, p.mood, p.usefulness, p.reviewCount, p.peerAverage, p.lastVerdict, p.checkInCount])]
+        : [person.name, warning]);
+      if (key === lastKey) return;
+      lastKey = key;
+      if (scores) {
+        mark.replaceChildren(moodIcon(person.mood));
+        title.textContent = person.name;
+        subtitle.textContent = 'Performance · Graded reviews only';
+        dialog.setAttribute('aria-label', 'Performance for ' + person.name);
+        content.replaceChildren(this.reviewError
+          ? element('p', this.reviewError, 'performance-details')
+          : performanceDetails(person, roster));
+      } else {
+        title.textContent = warning.level === 'final_warning' ? 'Final warning' : 'Performance warning';
+        dialog.setAttribute('aria-label', title.textContent + ' for ' + person.name);
+        subtitle.textContent = person.name + (warning.corrected ? ' · Corrected' : '');
+        const details = element('dl', '', 'crew-warning-note-details');
+        details.append(element('dt', 'Why'), element('dd', warningText(warning.reason, 'No reason recorded.')),
+          element('dt', warning.corrected ? 'Requested fix · verified' : 'What to fix'),
+          element('dd', warningText(warning.nextStep, 'No next step recorded.')));
+        content.replaceChildren(details);
+      }
+    };
+
+    const onBackdrop = event => {
+      if (event.target !== dialog) return false;
+      const { left, top, right, bottom } = dialog.getBoundingClientRect();
+      return event.clientX < left || event.clientX >= right ||
+        event.clientY < top || event.clientY >= bottom;
+    };
+    let beganOutside = false;
+    dialog.addEventListener('pointerdown', event => { beganOutside = onBackdrop(event); });
+    dialog.addEventListener('pointercancel', () => { beganOutside = false; });
+    dialog.addEventListener('click', event => {
+      if (beganOutside && onBackdrop(event)) dialog.close();
+      beganOutside = false;
+    });
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => {
+      this.refreshNote = null;
+      dialog.remove();
+      if (this.cards.get(id)?.[kind] === trigger && trigger.isConnected && !trigger.hidden) {
+        trigger.focus({ preventScroll: true });
+        return;
+      }
+      const card = this.cards.get(id)?.card ?? this.grid.firstElementChild;
+      if (card?.isConnected && !this.grid.parentElement.hidden) {
+        card.tabIndex = -1;
+        card.focus({ preventScroll: true });
+      }
+    }, { once: true });
+
+    document.body.append(dialog);
+    refresh();
+    dialog.showModal();
+    this.refreshNote = refresh;
+  }
+
+  sync(people, motion, reviewError) {
+    this.reviewError = reviewError;
     const ids = new Set(people.map(person => person.id));
     for (const [id, node] of this.cards) {
       if (ids.has(id)) continue;
@@ -397,6 +636,7 @@ export class CrewCards {
       this.describe(node, cardActor(person, node.motion), node.speaking, motion?.deployment);
     }
     this.grid.parentElement.hidden = !people.length;
+    this.refreshNote?.();
     this.layout();
   }
 

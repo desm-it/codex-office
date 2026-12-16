@@ -12,6 +12,18 @@ const activities = {
   ContextCompaction: 'Organizing context', Plan: 'Updating the plan',
 };
 
+// Only the primary Codex window belongs in the footer. Never expose the
+// account, plan, credits, or other services' limits in the browser response.
+function usageWindow(limits) {
+  const primary = limits?.primary;
+  if (!primary || (limits.limit_id != null && limits.limit_id !== 'codex')) return null;
+  const { used_percent: usedPercent, window_minutes: windowDurationMins, resets_at: resetsAt } = primary;
+  if (!Number.isFinite(usedPercent) || usedPercent < 0 || usedPercent > 100 ||
+      !Number.isSafeInteger(windowDurationMins) || windowDurationMins <= 0 ||
+      !Number.isSafeInteger(resetsAt) || resetsAt <= 0 || resetsAt >= 100_000_000_000) return null;
+  return { usedPercent, windowDurationMins, resetsAt };
+}
+
 function summary(text) {
   return typeof text === 'string' && !text.startsWith('gAAAA') ? text.replace(/\s+/g, ' ')
     .replace(/(?:https?:\/\/|(?:\/Users|\/home|\/private|\/var)\/)[^\s]+/gi, '[link]')
@@ -59,7 +71,7 @@ class Thread {
     this.meta = null;
     this.awaitOwn = false;
     this.children = new Map();
-
+    this.usage = null;
     this.note = '';
     this.state = { id: opaque(this.id), status: 'idle', task: '', detail: '', updatedAt: 0 };
   }
@@ -106,11 +118,21 @@ class Thread {
       return;
     }
     if (type !== 'event_msg') return;
+    if (p.type === 'token_count') {
+      if (!this.parent) this.usage = usageWindow(p.rate_limits) ?? this.usage;
+      return;
+    }
     if (p.type === 'task_started') {
       this.note = '';
+      // Some app versions omit turn_id. The ordinal survives a viewer restart.
+      s.turnId = opaque(this.id + '/' + (p.turn_id || this.ordinal));
+      s.startedAt = at;
       return update('Starting work', 'working');
     }
-    if (p.type === 'task_complete') return update('Work delivered', 'complete');
+    if (p.type === 'task_complete') {
+      s.turnId ??= opaque(this.id + '/' + (p.turn_id || this.ordinal));
+      return update('Work delivered', 'complete');
+    }
     if (['turn_aborted', 'task_failed', 'error'].includes(p.type)) return update('Work interrupted', 'failed');
     if (p.type === 'agent_message' && p.phase === 'commentary') return note(p.message);
     const item = p.type === 'sub_agent_activity' ? p : p.item;
@@ -123,6 +145,8 @@ class Thread {
     };
     if (item.type === 'SubAgentActivity' || item.type === 'sub_agent_activity') {
       if (item.kind === 'started') register(item.agent_thread_id, item.agent_path || item.agent_nickname);
+      if (item.kind === 'interacted') update('Briefing the team');
+      if (item.kind === 'completed') update('Checking a delivery');
     } else if (item.type === 'CollabAgentToolCall') {
       // Some app versions record spawns as completed tool calls. Only follow
       // their explicit recipients, never a wait/send event, prompt or result.
@@ -203,13 +227,17 @@ export class OfficeFeed {
         try { await child.read(this.sessions); } catch { continue; }
         const name = title(summary(child.meta.name?.split('/').pop() || hint.name || 'Agent')).slice(0, 32);
         const role = roleOf(name, child.meta.role);
-        agents.push({ ...child.state, detail: describe(child), name, role, task: role, updatedAt: child.state.updatedAt || hint.at });
+        const task = child.note || (child.state.status === 'working' && child.state.detail) || role;
+        agents.push({ ...child.state, detail: describe(child), name, role, task, updatedAt: child.state.updatedAt || hint.at });
         if (child.children.size) pending.push(child);
       }
     }
     if (agents.length > 8) agents.sort((a,b) => Number(b.status === 'working') - Number(a.status === 'working') || b.updatedAt - a.updatedAt);
     const root = this.root.state;
-    return { session: root.id, project: basename(this.root.cwd), task: root.status === 'working' ? 'In progress' : 'Ready',
+    const usage = this.root.usage;
+    return { session: root.id, project: basename(this.root.cwd), turnId: root.turnId,
+      usage: usage && usage.resetsAt * 1000 > Date.now() ? usage : null,
+      task: this.root.note || (root.status === 'working' ? root.detail : 'Ready'),
       active: root.status === 'working', detail: describe(this.root), tokens: root.tokens, updatedAt: root.updatedAt, agents: agents.slice(0,8) };
   }
 }

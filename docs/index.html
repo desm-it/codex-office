@@ -7,11 +7,11 @@
   <meta name="description" content="See your native Codex subagents at work in a pixel art office beside your chat. A local viewer with a desk for each teammate.">
   <meta property="og:title" content="Codex Office">
   <meta property="og:description" content="A pixel art office for the agents working in your Codex conversation.">
-  <meta property="og:image" content="https://desm-it.github.io/codex-office/images/office.png">
+  <meta property="og:image" content="https://desm-it.github.io/codex-office/images/overview.png?v=0.1.2">
   <meta property="og:type" content="website">
   <title>Codex Office · A pixel art office for your agents</title>
   <link rel="icon" type="image/svg+xml" href="./images/mark.svg">
-  <link rel="stylesheet" href="./site.css">
+  <link rel="stylesheet" href="./site.css?v=0.1.2">
 </head>
 <body>
   <header class="wrap masthead">
@@ -30,12 +30,12 @@
         <p class="lede">A pixel art office for your Codex subagents. See who’s working on what, right beside your chat.</p>
         <div class="links">
           <a class="button" href="#install">Get Codex Office <span aria-hidden="true">→</span></a>
-          <a class="demo" href="./demo/"><svg aria-hidden="true" viewBox="0 0 12 14" width="12" height="14"><path fill="currentColor" d="M0 0h3v2h3v2h3v2h3v2H9v2H6v2H3v2H0z"/></svg>Try the demo</a>
+          <a class="demo" href="./demo/?v=0.1.2"><svg aria-hidden="true" viewBox="0 0 12 14" width="12" height="14"><path fill="currentColor" d="M0 0h3v2h3v2h3v2h3v2H9v2H6v2H3v2H0z"/></svg>Try the demo</a>
         </div>
       </div>
-      <a class="station" href="./demo/" aria-label="Open the interactive office demo">
+      <a class="station" href="./demo/?v=0.1.2" aria-label="Open the interactive office demo">
         <div class="monitor">
-          <img class="floor" src="./images/office.png" width="1472" height="928" alt="The office floor with individual desks, a meeting room and a break corner.">
+          <img class="floor" src="./images/office.png?v=0.1.2" width="1485" height="936" alt="Codex congratulates Kit at the QA desk as Remy heads to the printer.">
           <div class="chin" aria-hidden="true"><span class="vents"></span><span class="power"></span></div>
         </div>
         <img class="desk" src="./images/desk.svg" alt="" width="720" height="120">
@@ -51,12 +51,33 @@
         <div class="story">
           <p class="label">How it works</p>
           <h2 id="crew-heading">One chat.<br>A whole crew.</h2>
-          <p>Ask Codex to split a task between subagents. Each one gets a desk, a face and a little screen that shows their latest activity.</p>
-          <p>The viewer runs locally and follows the conversation you open it in. Your agents stay visible in the Codex app. There are no hidden CLI workers.</p>
+          <p>Ask Codex to split a task between native subagents. Its checklist shows who has each assignment. Open a desk to read the latest update.</p>
+          <p>Each office runs locally and follows one chat. You can see the same agents in the Codex app. No separate CLI workers are needed.</p>
         </div>
-        <figure>
-          <img src="./images/cards.png" width="1156" height="592" loading="lazy" alt="Agent cards showing individual avatars, roles and work screens.">
-          <figcaption><span aria-hidden="true">↑</span> A closer look at the demo crew</figcaption>
+        <figure class="work-samples">
+          <a href="./images/cards.png?v=0.1.2" aria-label="Enlarge the three demo cards">
+            <img src="./images/cards.png?v=0.1.2" width="1744" height="592" loading="lazy" alt="Codex plans live departures while Juno builds the route map and Aya draws station signs.">
+          </a>
+          <figcaption>River Line · Fictional demo <a href="./images/overview.png?v=0.1.2">Full desktop view ↗</a></figcaption>
+          <p>The demo uses sample code and artwork. Your local office shows short text updates and keeps raw code and terminal output off the cards.</p>
+        </figure>
+      </div>
+      <div class="wrap review">
+        <div class="story">
+          <p class="label">New in v0.1.2</p>
+          <h2>After the handoff.</h2>
+          <p>When an agent finishes, they print the result and Codex visits their desk. Only a graded review changes their score.</p>
+          <p>Click the face on a card to compare points per review across the team. Select <strong class="flag" aria-label="the warning">!</strong> to see what needs fixing. When both are free, Codex and the agent <a href="./images/check-in.png?v=0.1.2">meet in the corner office</a>.</p>
+          <figure class="usage">
+            <img src="./images/usage.png?v=0.1.2" width="1485" height="58" loading="lazy" alt="The River Line demo shows seven agents working, 25,430 tokens and 36% of a five-hour window used.">
+            <figcaption>Usage at a glance</figcaption>
+            <p>The footer shows how much of your current limit you’ve used and the chat’s token count when Codex reports them.</p>
+          </figure>
+        </div>
+        <figure class="scorecard">
+          <a href="./images/performance.png?v=0.1.2" aria-label="Enlarge Juno’s demo scorecard">
+            <img src="./images/performance.png?v=0.1.2" width="942" height="1188" loading="lazy" alt="Juno earned eight points in four graded reviews, averaging 2.00 points against a coworker average of 1.43.">
+          </a>
         </figure>
       </div>
     </section>
@@ -66,12 +87,12 @@
         <h2 id="install-heading">Open your office.</h2>
         <p>Paste this prompt into the Codex app and review the skill before installing it. Then start a fresh local project chat and type <code>$codex-office</code>.</p>
         <div class="downloads">
-          <a href="https://github.com/desm-it/codex-office/releases/latest/download/codex-office.zip?source=install">Download latest ZIP <span aria-hidden="true">↓</span></a>
+          <a href="https://github.com/desm-it/codex-office/releases/latest/download/codex-office.zip?source=office-012">Download latest ZIP <span aria-hidden="true">↓</span></a>
           <a href="https://github.com/desm-it/codex-office#install">Manual installation <span aria-hidden="true">↗</span></a>
         </div>
       </div>
       <div class="prompt-box">
-        <p id="prompt">Install the codex-office skill from https://github.com/desm-it/codex-office/releases/latest/download/codex-office.zip?source=install into ~/.agents/skills/codex-office. Verify the ZIP against https://github.com/desm-it/codex-office/releases/latest/download/SHA256SUMS?source=install and inspect the skill before installing. Keep my projects unchanged.</p>
+        <p id="prompt">Install the codex-office skill from https://github.com/desm-it/codex-office/releases/latest/download/codex-office.zip?source=office-012 into ~/.agents/skills/codex-office. Verify the ZIP against https://github.com/desm-it/codex-office/releases/latest/download/SHA256SUMS?source=office-012 and inspect the skill before installing. Keep my projects unchanged.</p>
         <div class="copy-row">
           <button type="button" class="button" id="copy" hidden>Copy prompt</button>
           <span role="status" id="status"></span>

@@ -18,18 +18,121 @@ const desks = [
     'Mobile review\n\n✓ Contrast at night\n✓ Route names visible\n✓ Large tap targets\n✓ Reduced motion\n\nNext up\nCheck the map at 200% zoom.'],
 ];
 
-export function example(elapsed) {
+// The demo supplies the same assignments, completion records and verdicts as
+// the local feed. The normal printer, desk and office queues draw every scene.
+const scores = [8, 6, 5, 6, 7, 4, 6, 6];
+const initialTokens = [3840, 2620, 1720, 1940, 4130, 1180, 2240, 1360];
+const cycle = 84_000;
+const warning = {
+  level: 'warning',
+  reason: 'The last train alert is missing a platform.',
+  nextStep: 'Add platform 3 beside the departure time.',
+  corrected: false,
+};
+
+export function example(elapsed, now = Date.now()) {
+  const t = elapsed % cycle;
+  const start = now - t;
+  const round = Math.floor(elapsed / cycle);
+  const agents = desks.map(([name, role, tier, task, detail], i) => ({
+    id: 'rail-' + name, name, role, tier, task, detail,
+    status: name === 'Bo' ? 'complete' : 'working',
+    tokens: initialTokens[i],
+    usefulness: scores[i], reviewCount: 4, checkInCount: 0,
+  }));
+  const [juno, , kit, , theo, remy, , zoe] = agents;
+  function assign(person, task) {
+    person.turnId = person.assignmentId = round + '-' + task;
+    person.status = 'working';
+    person.task = task;
+  }
+  function grade(person, at, verdict, delta, text) {
+    person.reviewCount++;
+    person.usefulness += delta;
+    person.lastVerdict = {
+      id: round + '-' + at, type: 'verdict', employeeId: person.id,
+      turnId: person.turnId, at: start + at, verdict, delta, text,
+    };
+  }
+
+  let detail = 'Planning live departures';
+  if (t >= 4000) {
+    detail = 'Checking the last train';
+    assign(kit, 'Check the last train');
+    kit.detail = '$ npm test -- last-train\n\n✓ Last train at 23:56\n✓ Platform 3\n✓ No later departures';
+  }
+  if (t >= 8000) kit.status = 'complete';
+  if (t >= 12_000) detail = 'Reviewing test results';
+  if (t >= 14_400) grade(kit, 14_400, 'excellent', 2, 'Nailed it!');
+
+  if (t >= 6400) remy.detail = 'Last train alert\n\n23:56 · River Line\nLast train for Meadow Park.';
+  if (t >= 14_400) {
+    remy.status = 'complete';
+    remy.turnId = round + '-alert';
+  }
+  if (t >= 18_400) detail = 'Reading the new alert';
+  if (t >= 20_800) {
+    grade(remy, 20_800, 'changes', 0, 'This needs changes.');
+    remy.warning = warning;
+  }
+
+  if (t >= 25_600) {
+    detail = 'Mapping the platforms';
+    assign(juno, 'Pin platform numbers');
+    juno.detail += '\nmap.pin(stop.platform)';
+  }
+  if (t >= 32_000) {
+    detail = 'Checking phone layouts';
+    assign(zoe, 'Check at 200% zoom');
+    zoe.detail = 'At 200% zoom\n\n✓ Station names wrap\n✓ Times stay visible\n✓ Search still fits\n\nTesting large text next.';
+  }
+  const station = ['Crystal Bay', 'Cedar Lane', 'Juniper'][Math.floor(t / 8800) % 3];
+  theo.detail = theo.detail.replace('Crystal Bay', station);
+
+  // The same idle check-in contract as the viewer, with nine seconds to
+  // walk to the office and 3.4 seconds per line. The warning lasts through it.
+  const startsAt = start + 41_600;
+  const talkAt = startsAt + 9000;
+  const lines = [
+    { speaker: 'codex', text: warning.reason },
+    { speaker: remy.id, text: 'Right. A train needs a platform.' },
+    { speaker: 'codex', text: warning.nextStep },
+    { speaker: remy.id, text: 'Next stop, clearer copy!' },
+  ];
+  const endsAt = talkAt + lines.length * 3400;
+  const checkIn = now >= startsAt && now < endsAt
+    ? { id: 'check-' + round, employeeId: remy.id, startsAt, talkAt, endsAt, lines, dismiss: false } : null;
+  if (checkIn) detail = 'Checking in with Remy';
+  if (now >= endsAt) {
+    remy.warning = null;
+    remy.checkInCount++;
+    assign(remy, 'Add the platform');
+    detail = 'Revising the alert';
+    remy.detail = 'Last train alert\n\n23:56 · Platform 3\nRiver Line to Meadow Park\n\nLast departure tonight.';
+  }
+  if (t >= 69_600) remy.status = 'complete';
+  if (t >= 73_600) detail = 'Checking the revision';
+  if (t >= 76_000) grade(remy, 76_000, 'adequate', 1, 'Does the job.');
+  if (t >= 80_000) detail = 'Trip ready to preview';
+
+  for (const [i, person] of agents.entries()) {
+    // Freeze each thread's counter when it delivers, including the gap
+    // between Remy's first draft and revision.
+    const worked = person === kit ? Math.min(t, 8000) : person === remy
+      ? Math.min(t, 14_400) + Math.max(0, Math.min(t, 69_600) - (endsAt - start))
+      : person.status === 'working' ? t : 0;
+    person.tokens += Math.floor(worked / 4000) * (112 + 7 * i);
+    const peers = agents.filter(peer => peer !== person);
+    person.peerAverage = peers.reduce((n, p) => n + p.usefulness / p.reviewCount, 0) / peers.length;
+    const gap = person.usefulness / person.reviewCount - person.peerAverage;
+    person.mood = gap > .1 ? 'happy' : gap < -.1 ? 'sad' : 'neutral';
+  }
   return {
-    session: 'demo', project: 'River Line', task: 'Plan a train journey', active: true,
-    detail: 'Build a trip planner with a keyboard-friendly map and live departures.',
-    agents: desks.map(([name, role, tier, task, detail], i) => {
-      const t = elapsed / 1000;
-      const complete = i === 6 || (i === 2 && t % 48 >= 6) || (i === 3 && t % 48 >= 20) || (i === 7 && t % 48 >= 32);
-      const n = Math.floor(t / 6) % 3;
-      if (i === 0) detail = detail.replace('route.next', ['route.next','route.origin','route.end'][n]);
-      if (i === 4) detail = detail.replace('Crystal Bay', ['Crystal Bay','Cedar Lane','Juniper'][n]);
-      return { id: 'rail-' + name, name, role, task, tier, detail, status: complete ? 'complete' : 'working' };
-    }),
+    session: 'demo', project: 'River Line', task: 'Plan a train journey', active: !checkIn,
+    tokens: 25_430 + agents.reduce((sum, p, i) => sum + p.tokens - initialTokens[i], 0),
+    usage: { usedPercent: 36 + Math.floor(t / 16_000), windowDurationMins: 300,
+      resetsAt: Math.floor((now - elapsed) / 1000) + 10800 },
+    detail, agents, checkIn,
   };
 }
 

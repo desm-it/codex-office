@@ -523,14 +523,17 @@ function reviewDialogue(ctx, motion) {
   const x = Math.round(actor.x * tile + 8), y = Math.round(actor.y * tile + 8);
   const rows = [''];
   ctx.font = 'bold 10px monospace';
-  for (const word of line.split(/\s+/)) {
+  // The card retains the full warning. Long notes and unbroken filenames
+  // must fit in the room without covering the conversation.
+  const short = line.length > 69 ? line.slice(0, 68) + '…' : line;
+  for (const word of short.match(/\S{1,24}/gu) ?? []) {
     const row = rows.at(-1);
     if (row && ctx.measureText(row + ' ' + word).width > 166) rows.push(word);
     else rows[rows.length - 1] = row ? row + ' ' + word : word;
   }
   const w = Math.ceil(Math.max(...rows.map(s => ctx.measureText(s).width))) + 12;
   const h = rows.length * 12 + 7;
-  const left = Math.round(x - w / 2), top = Math.max(2, y - h - 23);
+  const left = Math.max(2, Math.round(x - w / 2)), top = Math.max(2, y - h - 23);
   const fill = lead ? '#fff1cd' : '#f7e7d8';
   const base = top + h;
   shadow(ctx, left, top + 2, w, h);
@@ -2081,10 +2084,11 @@ export class OfficeArt {
       lead.x === layout.chief[0] && lead.y === layout.chief[1];
     const regular = motion.speech.show(motion.time, new Set(ordered.map(actor => actor.id)), visible, seated);
     const payLine = visible && motion.paySpeech;
-    const speakers = payLine ? new Map([[payLine.id, { localLine: payLine.line, pay: motion.visit.pay }]]) : regular;
+    const deskLine = payLine || (visible && motion.briefingSpeech);
+    const speakers = deskLine ? new Map([[deskLine.id, { localLine: deskLine.line, pay: motion.visit?.pay }]]) : regular;
     const quip = motion.coffeeSpeech;
     const activeLine = quip ?? motion.breakSpeech ?? (speakers.size ? null : petAside(encounter, visitor));
-    const chat = !payLine && !motion.checkInLine && visible && activeLine && speakers.size < 2 && !speakers.has(activeLine.id) &&
+    const chat = !deskLine && !motion.checkInLine && visible && activeLine && speakers.size < 2 && !speakers.has(activeLine.id) &&
       ![...speakers.values()].some(event => isVerdict(event.cue) || event.cue === 'review') ? activeLine : null;
     glass(ctx, layout, motion.glass);
     // A passing employee's label must not obscure the person receiving a review.
@@ -2099,7 +2103,7 @@ export class OfficeArt {
       labelPerson(ctx, actor, point, review ? 'Review' : visit, speakers.size > 0 || Boolean(chat || motion.checkInLine),
         Boolean(motion.visit?.pay && actor.id === motion.visit.id && !lead.path.length && !actor.path.length));
     }
-    if (visible && motion.checkInLine && !speakers.size) {
+    if (visible && motion.checkInLine && !motion.verdictPending) {
       reviewDialogue(ctx, motion);
       return;
     }

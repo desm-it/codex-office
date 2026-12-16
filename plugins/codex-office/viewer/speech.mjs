@@ -2,7 +2,7 @@ export const verdicts = Object.freeze({
   excellent: { phrase: 'Good work!!', alternate: 'Nailed it!', label: 'First try', delta: 2 },
   adequate: { phrase: 'Does the job.', alternate: 'Seems to do the job.', label: 'Good enough', delta: 1 },
   changes: { phrase: 'This needs changes.', alternate: 'Give it another pass.', label: 'Needs changes', delta: 0 },
-  bad: { phrase: 'Needs another pass.', alternate: 'Let’s revisit this.', label: 'Poor work', delta: -1 },
+  bad: { phrase: 'This is absolute trash.', alternate: 'Well, that’s dogshit.', label: 'Poor work', delta: -1 },
 });
 
 export function isVerdict(cue) {

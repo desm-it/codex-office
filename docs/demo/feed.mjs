@@ -1,4 +1,5 @@
-import { paceLevel, printTravel, reviewTravel } from './game-model.mjs';
+import { onboardingTravel, paceLevel, printTravel, reviewTravel } from './game-model.mjs';
+import { isVerdict } from './speech.mjs';
 
 const text = (value, limit = 400) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
 const tokens = number => Number.isSafeInteger(number) && number >= 0 ? number : null;
@@ -14,7 +15,10 @@ function normalize(agent) {
     : /[{};]|\b(function|export|import|const|def|class)\b/.test(detail) ? 'code' : 'text';
   return {
     id: agent.id, name: text(agent.name, 50) || 'Agent', role, task, detail, tier, tokens: tokens(agent.tokens),
-    pace: tier ? paceLevel(tier) : 2, employment: 'linked',
+    pace: tier ? paceLevel(tier) : 2, employment: agent.warning ? 'at_risk' : 'linked', native: true,
+    turnId: agent.turnId, assignmentId: agent.assignmentId, startedAt: agent.startedAt,
+    lastVerdict: agent.lastVerdict, warning: agent.warning, usefulness: agent.usefulness, reviewCount: agent.reviewCount,
+    peerAverage: agent.peerAverage, mood: agent.mood, checkInCount: agent.checkInCount,
     status: status === 'working' ? 'working' : 'idle', result: status,
     preview: {
       kind, content: detail || task || 'Waiting for an assignment.',
@@ -31,25 +35,64 @@ export class FloorFeed {
     this.people = new Map();
     this.deliveries = new Map();
     this.printerFree = 0;
-    this.leadFree = 0;
+    this.arrivalFree = 0;
+    this.reviewing = null;
   }
 
   deliver(person, now) {
     const { id, seat } = person;
     const travel = Math.ceil(printTravel(seat, person.pace));
-    const leaveAt = Math.max(now, this.printerFree);
+    const leaveAt = Math.max(now, this.printerFree, person.arrival?.until ?? 0);
     const printAt = leaveAt + travel;
-    const carryAt = printAt + 950;
+    const carryAt = printAt + 1100;
     const deskAt = carryAt + travel;
     this.printerFree = carryAt + 320;
-    const startsAt = Math.max(deskAt, this.leadFree);
-    const fromSeat = startsAt - this.leadFree < 2400 ? this.lastSeat : null;
-    const arrivesAt = startsAt + Math.ceil(reviewTravel(seat, fromSeat)) + 300;
-    const endsAt = arrivesAt + 2000;
-    this.leadFree = endsAt;
-    this.lastSeat = seat;
     const handoff = { id: id + '-' + now, kind: person.preview.kind, leaveAt, printAt, carryAt, deskAt };
-    this.deliveries.set(id, { handoff, visit: { employeeId: id, seat, startsAt, arrivesAt, fromSeat }, endsAt });
+    this.deliveries.set(id, { handoff, seat, turnId: person.turnId });
+  }
+
+  // A grade can arrive before printing, during the desk visit or long after
+  // collection. A later grade calls Codex back without printing a second copy.
+  grade(person, now) {
+    const grade = person.lastVerdict;
+    if (!grade?.id || !isVerdict(grade.verdict) || grade.turnId !== person.turnId ||
+        grade.employeeId !== person.id) return;
+    const job = this.deliveries.get(person.id) ?? { seat: person.seat, turnId: person.turnId };
+    job.verdict = grade;
+    if (job.visit) job.endsAt = Math.max(job.visit.arrivesAt, now) + 4300;
+    this.deliveries.set(person.id, job);
+  }
+
+  // Start the walk on a visible poll. A fixed wall-clock schedule can skip
+  // the entire walk between two polls, especially on the nearest desks.
+  review(person, now, activity, say) {
+    const { id, seat } = person;
+    const job = this.deliveries.get(id);
+    if (!job) return;
+    const { handoff, verdict } = job;
+    if (handoff && now < handoff.deskAt) {
+      person.status = 'handoff';
+      person.handoff = handoff;
+      if (now >= handoff.leaveAt) say(id, 'printing', handoff.leaveAt);
+      return;
+    }
+    if (handoff) person.printed = { id: handoff.id, kind: handoff.kind, at: handoff.deskAt };
+    person.status = 'queued_review';
+    if (this.reviewing && this.reviewing !== job) return;
+    if (!job.visit) {
+      this.reviewing = job;
+      const arrivesAt = now + Math.ceil(reviewTravel(seat)) + 450;
+      job.visit = { employeeId: id, seat, startsAt: now, arrivesAt };
+      job.endsAt = arrivesAt + (verdict ? 4300 : 2100);
+    }
+    const reviewing = now >= job.visit.arrivesAt;
+    person.status = reviewing ? 'reviewing' : 'approaching';
+    if (reviewing && verdict && !job.spoken) {
+      activity.push({ ...verdict, type: 'verdict', at: now });
+      job.spoken = true;
+      job.endsAt = now + 3800;
+    } else if (reviewing && !verdict) say('codex', 'review', job.visit.arrivesAt);
+    return { ...job.visit, reviewing };
   }
 
   read(state, now = Date.now()) {
@@ -57,6 +100,7 @@ export class FloorFeed {
     if (this.session && this.session !== state.session) throw new Error('This office belongs to another chat');
     const first = !this.session;
     this.session = state.session;
+    this.openedAt ??= now;
     const records = new Map();
     for (const agent of state.agents) {
       if (typeof agent?.id === 'string' && agent.id && agent.id !== 'codex') records.set(agent.id, normalize(agent));
@@ -68,11 +112,15 @@ export class FloorFeed {
       const seat = this.people.get(person.id)?.seat;
       if (available.delete(seat)) person.seat = seat;
     }
-    const speech = [];
+    const speech = [], activity = [];
     let reviewVisit;
     const say = (actorId, cue, at) => speech.push({ id: actorId + cue + at, actorId, cue, at });
-    for (const id of this.deliveries.keys()) {
-      if (records.get(id)?.result !== 'complete') this.deliveries.delete(id);
+    for (const [id, job] of this.deliveries) {
+      const current = records.get(id);
+      if (current?.result !== 'complete' || current.turnId !== job.turnId || current.seat !== job.seat || now >= job.endsAt) {
+        this.deliveries.delete(id);
+        if (this.reviewing === job) this.reviewing = null;
+      }
     }
     for (const person of ordered) {
       const { id } = person;
@@ -81,43 +129,47 @@ export class FloorFeed {
         person.seat = available.values().next().value;
         available.delete(person.seat);
       }
-      if (!first && Number.isInteger(person.seat)) {
-        if (!Number.isInteger(before?.seat)) person.arrival = { key: id + now };
-        if (person.result === 'complete' && before && before.result !== 'complete') this.deliver(person, now);
-        if (working(person) && before?.detail !== person.detail) say(id, before ? 'progress' : 'work', now);
-      }
-      const delivery = this.deliveries.get(id);
-      if (delivery && now < delivery.endsAt && delivery.visit.seat === person.seat) {
-        const { handoff, visit } = delivery;
-        if (now < handoff.deskAt) {
-          person.status = 'handoff';
-          person.handoff = handoff;
-          if (now >= handoff.leaveAt) say(id, 'printing', handoff.leaveAt);
-        } else {
-          person.printed = { id: handoff.id, kind: handoff.kind, at: handoff.deskAt };
-          person.status = 'queued_review';
-          if (now >= visit.startsAt) {
-            const reviewing = now >= visit.arrivesAt;
-            reviewVisit = { ...visit, reviewing };
-            person.status = reviewing ? 'reviewing' : 'approaching';
-            if (reviewing) say('codex', 'review', visit.arrivesAt);
-          }
+      if (Number.isInteger(person.seat)) {
+        const newSeat = !Number.isInteger(before?.seat);
+        const turnChanged = person.turnId && person.turnId !== before?.turnId;
+        // The first label often follows its native start by several polls.
+        // Changing that label later is a new brief. Activity text is not.
+        const assigned = person.assignmentId && person.assignmentId !== before?.assignmentId &&
+          (before?.assignmentId || !before?.turnId);
+        const stale = !before && person.startedAt < this.openedAt && person.result !== 'working';
+        if (newSeat && !first && !stale) {
+          this.arrivalFree = Math.max(now, this.arrivalFree) + Math.ceil(onboardingTravel(person.seat));
+          person.arrival = { key: id + now, until: this.arrivalFree };
+        } else if (before?.arrival?.until > now) person.arrival = before.arrival;
+        if (working(person) && !person.arrival && (first ? person.turnId || person.assignmentId :
+            before?.result !== 'working' || turnChanged || assigned)) {
+          activity.push({ id: 'brief-' + id + '-' + now, employeeId: id, type: 'reassign',
+            runId: state.session, at: now });
         }
-      } else this.deliveries.delete(id);
+        if (!first && !stale && person.result === 'complete') {
+          if (before?.result !== 'complete' || turnChanged) this.deliver(person, now);
+          if (before?.lastVerdict?.id !== person.lastVerdict?.id) this.grade(person, now);
+        }
+        if (!first && working(person) && before?.detail !== person.detail) say(id, before ? 'progress' : 'work', now);
+        reviewVisit = this.review(person, now, activity, say) ?? reviewVisit;
+      }
       next.set(id, person);
     }
     this.people = next;
     const employees = ordered.sort((a, b) => (a.seat ?? 99) - (b.seat ?? 99));
-    const active = Boolean(state.active);
-    const tasks = employees.map(p => ({
-      title: p.task || p.name,
-      state: this.deliveries.has(p.id) ? 'review' : ({ complete: 'done', failed: 'attention', working: 'active' })[p.result] || 'queued',
-    }));
+    const active = Boolean(state.active || (!state.checkIn && employees.some(working)));
+    const tasks = employees.map(p => {
+      const needsFix = p.lastVerdict?.turnId === p.turnId && ['changes','bad'].includes(p.lastVerdict?.verdict);
+      const state = this.deliveries.has(p.id) ? 'review' : needsFix ? 'attention'
+        : ({ complete: 'done', failed: 'attention', working: 'active' })[p.result] || 'queued';
+      return { title: p.task ? p.name + ' · ' + p.task : p.name, state };
+    });
     return {
-      serverNow: now, activeId: active ? state.session : null, employees, activity: [], reviewVisit, speech,
+      serverNow: now, activeId: active ? state.session : null, employees, activity, reviewVisit, speech,
+      usage: state.usage ?? null, checkIn: state.checkIn ?? null, reviewError: state.reviewError,
       project: text(state.project, 120) || 'Local project', tokens: tokens(state.tokens), detail: text(state.detail, 8000),
       checklist: { title: text(state.task, 2000) || (active ? 'Current assignment' : 'Ready for a task'),
-        state: active ? 'active' : tasks.some(t => t.state === 'attention') ? 'attention' : tasks.length ? 'done' : 'queued', tasks },
+        state: active ? 'active' : reviewVisit ? 'review' : tasks.some(t => t.state === 'attention') ? 'attention' : tasks.length ? 'done' : 'queued', tasks },
     };
   }
 }

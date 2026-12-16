@@ -17,13 +17,24 @@ The office is a local, read-only view of this conversation. Use native Codex sub
 
 When asked to split work, use the app's native subagent tools. Give each independent assignment a distinct short name and a clear responsibility. Reuse an existing agent on follow-up where practical. Respect the project's instructions and the user's scope.
 
-Label the real team after spawning. From the same working directory run the following command using the actual launcher path and names. Each extra argument is a single string containing the native agent name, role and concise task, separated by vertical bars. Use safe argument quoting. Use public-safe summaries only, without private code, paths, credentials or user prompts.
+While this office is open, update the main task at the beginning of each new request. After every new assignment or reassignment, brief the real team using the actual launcher path and names. From the same working directory run the following command. Each extra argument is a single string containing the native agent name, role and concise task, separated by vertical bars. Use safe argument quoting. Use public-safe summaries only, without private code, paths, credentials or user prompts.
 
 ```sh
 sh "/absolute/path/to/open.sh" brief 'Fix the navigation' 'Maya|Designer|Review spacing' 'Sam|Engineer|Fix keyboard focus'
 ```
 
 This updates labels in memory. It never creates an agent. Check the visible count in the reply before saying the team is on the floor. If a name is missing, verify the spelling against the app's Subagents list and retry the brief once after a few seconds. If still missing, report that the viewer has yet to confirm the hire. Do not spawn a duplicate. The viewer follows actual starts, updates and completions automatically. Review the work before reporting success. An animation does not establish approval or deployment. If the app cannot spawn subagents, report this and leave the office empty.
+
+## Review deliveries
+
+Inspect each completed subagent's work, run appropriate checks, and record a grade before reassigning that employee. Grade each completed turn once. Skip blocked, interrupted or unassessable work. Do not grade a task just because the agent stopped. These example commands show alternative outcomes for different assignments.
+
+```sh
+sh "/absolute/path/to/open.sh" review Maya excellent
+sh "/absolute/path/to/open.sh" review Sam changes 'Keyboard focus disappears' 'Return focus to the button'
+```
+
+Use `excellent` (+2) for a first-pass success, `adequate` (+1) for acceptable work or an accepted revision, `changes` (0) for a needed revision and `bad` (−1) for seriously deficient work. For changes or bad work, include a concise reason and next step. Keep these notes public-safe. They appear in the local office and persist in this chat's review history. When a later delivery resolves the specific warning, verify it and run `review Sam adequate --corrected` with the actual name. A flagged employee can have a performance conversation with Codex once both are idle. This affects the office display only.
 
 ## Close
 

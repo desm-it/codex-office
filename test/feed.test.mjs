@@ -164,3 +164,42 @@ test('private inputs stay off the cards and malformed commentary cannot stall th
   f.append(f.child, f.start());
   assert.equal((await feed.snapshot()).agents[0].status,'working');
 });
+
+test('the usage meter only receives an unexpired Codex window from this parent chat', async t => {
+  const f = fixture(t);
+  const window = {used_percent: 36.5, window_minutes: 300, resets_at: Math.floor(Date.now()/1000) + 60};
+  const usage = (primary, limit_id = 'codex') => f.event('token_count', {
+    rate_limits: {limit_id, primary, credits: 'PRIVATE_CREDITS', plan_type:'PRIVATE_PLAN'}
+  });
+  f.append(f.root, f.meta(f.root), f.start(), f.spawn(), usage({...window, used_percent: 230}),
+    usage({...window, resets_at: 10}), usage(window, 'other'));
+  f.append(f.child, f.childMeta(), f.start(), usage(window));
+  const feed = f.open();
+  assert.equal((await feed.snapshot()).usage, null);
+  f.append(f.root, usage(window), usage(null), usage({...window,used_percent:99}, 'other'),
+    { type:'token_usage_record', payload:{ thread_token_usage:{total_tokens:998} } });
+  const result = await feed.snapshot();
+  assert.deepEqual(result.usage, {usedPercent:36.5,windowDurationMins:300,resetsAt:window.resets_at});
+  assert.equal(result.tokens,998);
+  assert.doesNotMatch(JSON.stringify(result),/PRIVATE_/);
+  f.append(f.root, usage({...window, used_percent:0}));
+  assert.equal((await feed.snapshot()).usage.usedPercent,0);
+});
+
+test('native turns have stable private keys and live Codex activity', async t => {
+  const f = fixture(t);
+  const first = randomUUID();
+  f.append(f.root, f.meta(f.root), f.start(), f.spawn());
+  f.append(f.child, f.childMeta(), f.event('task_started', {turn_id:first}));
+  const feed = f.open();
+  const turn = (await feed.snapshot()).agents[0].turnId;
+  assert.ok(turn && turn !== first);
+  f.append(f.root, f.item(f.root, 'SubAgentActivity', {kind:'interacted',agent_thread_id:f.child}));
+  f.append(f.child, f.event('task_complete', {turn_id:first}));
+  const done = await feed.snapshot();
+  assert.equal(done.detail, 'Briefing the team');
+  assert.equal(done.agents[0].turnId,turn);
+  assert.equal((await f.open().snapshot()).agents[0].turnId,turn);
+  f.append(f.child, f.event('task_started', {turn_id:randomUUID()}));
+  assert.notEqual((await feed.snapshot()).agents[0].turnId,turn);
+});

@@ -13,6 +13,7 @@ const game = new OfficeGame({
   onMotion: motion => crew.motion(motion), openDesk,
 });
 const numbers = new Intl.NumberFormat('en');
+const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 let current, selected, trigger, offline;
 
 function connection(mode, label) {
@@ -20,6 +21,25 @@ function connection(mode, label) {
   if (status.dataset.state === mode) return;
   status.dataset.state = mode;
   status.lastElementChild.textContent = label;
+}
+
+function showUsage(usage) {
+  const bar = $('usage');
+  const percent = usage?.usedPercent;
+  bar.hidden = !Number.isFinite(percent) || percent < 0 || percent > 100;
+  if (bar.hidden) return;
+  const minutes = usage.windowDurationMins;
+  const duration = Number.isInteger(minutes) && minutes > 0
+    ? minutes % 1440 === 0 ? minutes / 1440 + 'd ' : minutes % 60 === 0 ? minutes / 60 + 'h ' : minutes + 'm '
+    : '';
+  const reset = new Date(usage.resetsAt * 1000);
+  const time = usage.resetsAt > 0 && Number.isFinite(reset.getTime()) ? ' · Resets ' + dates.format(reset) : '';
+  $('usage-label').textContent = duration ? duration + 'usage' : 'Usage';
+  $('usage-percent').textContent = Math.round(percent) + '%';
+  bar.title = Math.round(percent) + '% used' + time;
+  const meter = bar.querySelector('meter');
+  meter.value = percent;
+  meter.setAttribute('aria-valuetext', bar.title);
 }
 
 function apply(source, illustration) {
@@ -33,12 +53,15 @@ function apply(source, illustration) {
   $('project').textContent = project;
   $('project').title = project;
   const count = employees.filter(person => person.status === 'working').length;
-  $('summary').textContent = [
-    count ? count + ' working' : employees.length ? employees.length + (employees.length === 1 ? ' agent' : ' agents') : 'Waiting for subagents',
+  const team = employees.length ? employees.length + (employees.length === 1 ? ' agent' : ' agents') : current.activeId ? 'Codex' : 'Ready';
+  const summary = [
+    count ? count + ' working' : team,
     tokens == null ? '' : numbers.format(tokens) + ' tokens',
   ].filter(Boolean).join(' · ');
+  if ($('summary').textContent !== summary) $('summary').textContent = summary;
+  showUsage(current.usage);
   game.sync(current, seated);
-  crew.sync([codexProfile(current), ...employees], game.motion);
+  crew.sync([codexProfile(current), ...employees], game.motion, current.reviewError);
   if (dialog.open) updateDesk();
 }
 
@@ -83,7 +106,12 @@ dialog.addEventListener('click', event => {
 
 async function poll() {
   try {
-    const response = await fetch('./state.json', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    const motion = game.motion;
+    const busy = document.hidden || feed.deliveries.size || motion.escort || motion.arrivalQueue.length ||
+      motion.visit || motion.queue.length || motion.reviewVisit || motion.verdictPending;
+    const response = await fetch('./state.json?floor=' + (busy ? 'busy' : 'ready'), {
+      cache: 'no-store', signal: AbortSignal.timeout(5000),
+    });
     if (!response.ok) throw new Error('Office unavailable');
     apply(await response.json());
     offline = false;
@@ -96,10 +124,12 @@ async function poll() {
         person.handoff = person.printed = null;
       }
       current.activeId = current.reviewVisit = null;
+      current.checklist.state = 'queued';
       game.sync(current, current.employees);
-      crew.sync([codexProfile(current), ...current.employees], game.motion);
+      crew.sync([codexProfile(current), ...current.employees], game.motion, current.reviewError);
     }
     offline = true;
+    showUsage(null);
     connection('offline', 'Reconnecting');
     $('summary').textContent = current ? 'Last known office' : 'Waiting for this chat';
   } finally {

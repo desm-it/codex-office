@@ -131,3 +131,46 @@ for (const format of ['SubAgentActivity', 'CollabAgentToolCall']) {
     }
   });
 }
+
+test('only the coordinator grades delivered work, once per assignment across restarts', async () => {
+  const f = fixture();
+  try {
+    const child = randomUUID();
+    announce(f, f.root, child, 'Ada', 'CollabAgentToolCall');
+    begin(f, f.root, child, 'Ada', 'CollabAgentToolCall');
+    let url = await f.office('open');
+    const brief = () => f.office('brief', 'Launch', 'Ada|Engineer|Fix focus');
+    await brief();
+    const start = await state(url);
+    await brief();
+    assert.ok(start.agents[0].assignmentId);
+    assert.equal((await state(url)).agents[0].assignmentId, start.agents[0].assignmentId);
+    const review = () => f.office('review', 'Ada', 'changes', 'Focus lost', 'Restore focus');
+    await assert.rejects(review());
+    f.event(child, 'task_complete');
+    const denied = await fetch(url+'review', {method:'POST',body:'["Ada","excellent"]'});
+    assert.equal(denied.status,405);
+    assert.equal((await state(url)).agents[0].reviewCount,0);
+    await review();
+    assert.equal((await state(url)).agents[0].warning.nextStep,'Restore focus');
+    await f.office('stop');
+    url = await f.office('open');
+    assert.equal(JSON.parse(await review()).duplicate,true);
+    assert.equal((await state(url)).agents[0].reviewCount,1);
+    f.event(f.root, 'task_started', {turn_id:randomUUID()});
+    f.event(child, 'task_started', {turn_id:randomUUID()});
+    await f.office('brief','Revise', 'Ada|Engineer|Restore focus');
+    const next = await state(url);
+    assert.notEqual(next.agents[0].turnId,start.agents[0].turnId);
+    assert.equal(next.agents[0].task,'Restore focus');
+    f.event(child, 'task_complete');
+    await f.office('review','Ada','adequate','--corrected');
+    const revised = (await state(url)).agents[0];
+    assert.equal(revised.reviewCount,2);
+    assert.equal(revised.usefulness,1);
+    assert.equal(revised.warning.corrected,true);
+  } finally {
+    await f.office('stop').catch(() => {});
+    rmSync(f.home, {recursive:true,force:true});
+  }
+});

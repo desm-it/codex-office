@@ -7,9 +7,10 @@
   <meta name="theme-color" content="#e9dcc8">
   <title>Codex Office</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./crew.css">
-  <script type="module" src="./office.mjs"></script>
+  <link rel="stylesheet" href="./style.css?v=0.1.2">
+  <link rel="stylesheet" href="./crew.css?v=0.1.2">
+  <script type="importmap">{"imports":{"./crew.mjs":"./crew.mjs?v=0.1.2","./demo.mjs":"./demo.mjs?v=0.1.2","./feed.mjs":"./feed.mjs?v=0.1.2","./game-art.mjs":"./game-art.mjs?v=0.1.2","./game-model.mjs":"./game-model.mjs?v=0.1.2","./game.mjs":"./game.mjs?v=0.1.2","./office.mjs":"./office.mjs?v=0.1.2","./speech.mjs":"./speech.mjs?v=0.1.2","./typing.mjs":"./typing.mjs?v=0.1.2"}}</script>
+  <script type="module" src="./office.mjs?v=0.1.2"></script>
 </head>
 <body>
   <div class="office-layout">
@@ -28,6 +29,11 @@
     <footer class="office-bar">
       <strong id="project">Codex</strong>
       <span id="summary" role="status"></span>
+      <div id="usage" class="office-usage" hidden>
+        <span id="usage-label"></span>
+        <meter min="0" max="100" aria-labelledby="usage-label"></meter>
+        <span id="usage-percent"></span>
+      </div>
     </footer>
   </main>
 

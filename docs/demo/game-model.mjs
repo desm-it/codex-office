@@ -502,6 +502,17 @@ export class OfficeMotion {
     return { id: 'codex', line: pay.to > pay.from ? `Pay raise! Now ${rate}` : `Pay cut. Now ${rate}` };
   }
 
+  get briefingSpeech() {
+    if (this.reviewVisit || this.verdictPending) return null;
+    if (this.escort?.stage === 'follow' && this.clock < this.escort.welcomeUntil) return { id: 'codex', line: 'Welcome! This way.' };
+    if (this.lead.path.length || this.visit?.action !== 'Briefing') return null;
+    const actor = this.actors.get(this.visit.id);
+    if (!atOwnDesk(actor, this.layout)) return null;
+    const task = actor.person.assignmentId && actor.person.task;
+    const label = task && task.length <= 40 && !/\S{16}/.test(task) ? task : 'A new assignment!';
+    return { id: 'codex', line: label };
+  }
+
   get verdictPending() {
     const current = this.speech.active.get('codex');
     return this.speech.reviews.length > 0 || (current?.priority === 2 && current.until > this.time);
@@ -600,7 +611,7 @@ export class OfficeMotion {
           this.move(actor, this.layout.desks[person.seat].chair, 'desk');
         }
       } else if (!actor.leaving) {
-        const dismissed = dismissals.has(id) || ['active', 'at_risk'].includes(actor.person.employment) ||
+        const dismissed = dismissals.has(id) || (!actor.person.native && ['active', 'at_risk'].includes(actor.person.employment)) ||
           (this.scheduledCheckIn?.employeeId === id && this.scheduledCheckIn.dismiss && this.time >= this.scheduledCheckIn.endsAt);
         this.beginDeparture(actor, dismissed);
       }
@@ -609,7 +620,7 @@ export class OfficeMotion {
       if (this.actors.has(id)) continue;
       const chair = this.layout.desks[person.seat].chair;
       const key = person.arrival?.key;
-      if (key && !this.arrivals.has?.(key) && !person.handoff) {
+      if (key && !this.arrivals.has?.(key) && (!person.handoff || this.time < person.handoff.leaveAt)) {
         this.actors.set(id, this.newArrival(person, key));
         this.arrivalQueue.push(id);
         continue;
@@ -627,6 +638,12 @@ export class OfficeMotion {
     this.planning = planning;
     this.lead.person.checklist = snapshot.checklist;
     this.lead.person.working = Boolean(snapshot.activeId || snapshot.linked?.coordinator?.active);
+    // A quick native job may finish before Codex gets to the desk. A printout
+    // supersedes that briefing, including one interrupted by another review.
+    const staleBrief = visit => visit?.action === 'Briefing' && this.people.get(visit.id)?.native &&
+      this.people.get(visit.id).result !== 'working';
+    this.queue = this.queue.filter(visit => !staleBrief(visit));
+    if (staleBrief(this.visit)) this.visit = null;
     const paid = new Set();
     for (const event of [...snapshot.activity].reverse()) {
       if (this.seen.has(event.id)) continue;
@@ -647,7 +664,7 @@ export class OfficeMotion {
     // The private viewer only receives pace. Never infer a pay change from a linked model switch.
     for (const [id, person] of this.people) {
       const before = previous.get(id)?.pace;
-      if (!paid.has(id) && person.employment !== 'linked' && Number.isInteger(before) && Number.isInteger(person.pace) &&
+      if (!paid.has(id) && !person.native && person.employment !== 'linked' && Number.isInteger(before) && Number.isInteger(person.pace) &&
           before !== person.pace) this.queuePay(id, validPace(before), validPace(person.pace), id + this.time);
     }
     for (const person of [snapshot.linked?.engineer, snapshot.linked?.qa]) {
@@ -1059,7 +1076,7 @@ export class OfficeMotion {
     }
     if (!talking) return;
     const utterance = schedule.lines[Math.floor((this.time - schedule.talkAt) / checkInTurn)];
-    if (typeof utterance?.text === 'string' && ['codex', 'employee'].includes(utterance.speaker)) {
+    if (typeof utterance?.text === 'string' && ['codex', 'employee', guest.id].includes(utterance.speaker)) {
       this.checkInLine = { id: utterance.speaker === 'codex' ? 'codex' : guest.id, line: utterance.text };
     }
   }
@@ -1155,6 +1172,8 @@ export class OfficeMotion {
   clearArrival(actor) {
     this.acknowledgeArrival(actor);
     actor.arrival = null;
+    // Reduced motion skips escortArrival(), which normally consumes this entry.
+    this.arrivalQueue = this.arrivalQueue.filter(id => id !== actor.id);
     if (this.escort?.id === actor.id) this.escort = null;
   }
 
@@ -1190,6 +1209,7 @@ export class OfficeMotion {
       this.walk(actor, dt, escortSpeed);
       if (this.lead.path.length || actor.path.length) return true;
       escort.stage = 'follow';
+      escort.welcomeUntil ??= this.clock + 1.85;
       this.move(this.lead, desk.visit, 'arrival-guide');
     }
     const leaderCell = this.lead.cell;
@@ -1967,6 +1987,7 @@ export class OfficeMotion {
         pay.announced = pay.elapsed >= announceAt;
         if (pay.elapsed >= leaveAt) this.visit = null;
       } else {
+        if (this.visit.action === 'Briefing' && !atOwnDesk(this.actors.get(id), this.layout)) return;
         this.lead.pause += dt;
         if (this.lead.pause >= 1.65) this.visit = null;
       }

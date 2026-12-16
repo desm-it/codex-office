@@ -7,6 +7,7 @@ import { dirname, join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { OfficeFeed, validId } from './feed.mjs';
+import { OfficeReviews } from './reviews.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const assets = join(dirname(script), 'viewer');
@@ -22,13 +23,29 @@ const [action = 'open', ...args] = process.argv.slice(2);
 
 async function serve() {
   const feed = new OfficeFeed({ sessions, threadId, cwd });
+  const reviews = new OfficeReviews({directory:join(homedir(), '.codex-office', 'reviews'), key});
   await feed.snapshot();
   const token = randomBytes(24).toString('hex');
   const admin = randomBytes(32).toString('hex');
   const base = '/' + token + '/';
   const labels = new Map();
-  let title = '', host, busy, last = Date.now();
+  let title = '', briefTurn, host, busy, last = Date.now();
   const snapshot = () => busy ??= feed.snapshot().finally(() => { busy = null; });
+  async function labeledState() {
+    const state = await snapshot();
+    const agents = state.agents.map(agent => {
+      const label = labels.get(agent.name.toLowerCase());
+      if (!label) return agent;
+      // Bind a label sent before the child file appears on the first observation.
+      if (!label.turnId || (label.pending && agent.turnId !== label.turnId && agent.startedAt <= label.at + 5000)) {
+        label.turnId = agent.turnId;
+        label.pending = false;
+      }
+      if (label.turnId !== agent.turnId) return { ...agent, role: label.role };
+      return { ...agent, role: label.role, task: label.task, assignmentId: label.assignmentId };
+    });
+    return {...state, task:briefTurn === state.turnId && title ? title : state.task, agents};
+  }
   const files = new Map();
   for (const name of await readdir(assets)) {
     const mime = types[extname(name)];
@@ -50,24 +67,45 @@ async function serve() {
       const name = req.url.slice(base.length).split('?')[0] || 'index.html';
       if (req.method === 'POST' && !req.headers.origin && req.headers.authorization === 'Bearer ' + admin) {
         if (name === 'stop') { send(200,'Stopped'); return stop(); }
-        if (name === 'brief') {
+        if (name === 'brief' || name === 'review') {
           let body = '';
           req.setEncoding('utf8');
           for await (const chunk of req) {
             body += chunk;
-            if (body.length > 5000) return send(400, 'Brief too large');
+            if (body.length > 5000) return send(400, 'Request too large');
           }
           const [main,...rows] = JSON.parse(body);
+          if (name === 'review') {
+            const corrected = rows.at(-1) === '--corrected';
+            if (corrected) rows.pop();
+            if (!main || !rows.length || rows.length > 3) return send(400, 'Use review NAME GRADE [REASON NEXT_STEP] [--corrected]');
+            const state = await labeledState();
+            try {
+              const [grade, reason, nextStep] = rows;
+              const result = reviews.grade(state, main, grade, reason, nextStep, {corrected});
+              return send(200, JSON.stringify(result), 'application/json');
+            } catch (error) {
+              return send(400, error.code ? 'Could not save this review.' : error.message);
+            }
+          }
+          const { agents, turnId } = await snapshot();
+          briefTurn = turnId;
           title = main.trim().slice(0,120);
           const requested = new Set();
           for (const row of rows.slice(0,8)) {
             const [name,role,task] = row.split('|').map(x => x.trim());
             if (!name || !role || !task) continue;
             requested.add(name.toLowerCase());
-            labels.set(name.toLowerCase(), { role: role.slice(0,36), task: task.slice(0,160) });
+            const id = name.toLowerCase();
+            const previous = labels.get(id);
+            const current = agents.find(a => a.name.toLowerCase() === id);
+            const same = previous && previous.task === task.slice(0,160) && previous.role === role.slice(0,36)
+              && (!previous.turnId || previous.turnId === current?.turnId);
+            if (!same) labels.set(id, { role: role.slice(0,36), task: task.slice(0,160), at: Date.now(),
+              pending: current?.status === 'complete' || current?.status === 'idle',
+              turnId: current?.turnId, assignmentId: randomBytes(10).toString('hex') });
           }
           if (!requested.size) return send(200,'Brief updated');
-          const { agents } = await snapshot();
           const present = new Set(agents.map(a => a.name.toLowerCase()));
           const visible = [...requested].filter(name => present.has(name)).length;
           return send(200, `Brief updated. ${visible}/${requested.size} visible in this office.`);
@@ -76,9 +114,12 @@ async function serve() {
       if (req.method !== 'GET') return send(405, 'Read only');
       if (name === 'state.json') {
         last = Date.now();
-        const state = await snapshot();
-        const agents = state.agents.map(a => ({...a,...labels.get(a.name.toLowerCase())}));
-        return send(200, JSON.stringify({...state, task:title || state.task, agents}), 'application/json');
+        const state = await labeledState();
+        const floor = new URL(req.url, 'http://' + host).searchParams.get('floor');
+        // Launcher health probes and background tabs must not finish an unseen
+        // performance conversation while the game is busy with an assignment.
+        const advance = floor === 'ready';
+        return send(200, JSON.stringify(reviews.snapshot(state, {advance})), 'application/json');
       }
       const resource = files.get(name);
       if (!resource) return send(404, 'Not found');
@@ -150,14 +191,14 @@ async function launch() {
 async function main() {
   if (!validId(threadId)) throw Error('Open this skill from a local Codex chat with a project folder.');
   if (action === 'serve') return serve();
-  if (!['open','stop','brief','status'].includes(action)) throw Error('Use open, status, brief or stop.');
+  if (!['open','stop','brief','review','status'].includes(action)) throw Error('Use open, status, brief, review or stop.');
   await mkdir(runtime, {recursive:true, mode:0o700});
   const info = action === 'open' ? await launch() : await current();
   if (!info) throw Error('This chat has no open office.');
   if (action === 'open' || action === 'status') return console.log(info.url);
   const r = await fetch(info.url+action, {method:'POST',headers:{Authorization:'Bearer '+info.admin},
     body:JSON.stringify(args), redirect:'error',signal:AbortSignal.timeout(3000)});
-  if (!r.ok) throw Error('Office control failed.');
+  if (!r.ok) throw Error(r.status === 400 ? await r.text() : 'Office control failed.');
   console.log(await r.text());
 }
 
