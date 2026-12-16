@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { constants as flags } from 'node:fs';
 import { open, readdir, realpath } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { WorkScreen } from './screens.mjs';
+import { OfficeVisuals } from './visuals.mjs';
 
 export const validId = id => typeof id === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id);
 const opaque = id => createHash('sha256').update(id).digest('hex').slice(0, 20);
@@ -67,6 +69,7 @@ class Thread {
   }
 
   reset() {
+    this.screen = new WorkScreen();
     this.offset = this.ordinal = 0;
     this.meta = null;
     this.awaitOwn = false;
@@ -98,6 +101,9 @@ class Thread {
       if (p.thread_id !== this.id || p.type !== 'thread_settings_applied') return;
       this.awaitOwn = false;
     }
+    // Apply the same thread, workspace and inherited-history checks to every
+    // screen. A malformed tool record must not interrupt the office feed.
+    try { this.screen.observe(type, p, this.ordinal); } catch { /* Unsupported tool data. */ }
     const s = this.state;
     const at = Date.parse(timestamp) || Date.now();
     const update = (detail, status = s.status) => Object.assign(s, { detail, status, updatedAt: at });
@@ -211,8 +217,11 @@ export class OfficeFeed {
     this.threads = new Map([[threadId, this.root]]);
   }
 
+  asset(name) { return this.visuals?.get(name); }
+
   async snapshot() {
     this.root.cwd = await realpath(this.root.cwd);
+    this.visuals ??= new OfficeVisuals({ cwd: this.root.cwd });
     const describe = t => t.note && t.note !== t.state.detail ? t.note + '\n\n' + t.state.detail : t.state.detail;
     const agents = [], pending = [this.root], seen = new Set([this.root.id]);
     while (pending.length) {
@@ -228,16 +237,25 @@ export class OfficeFeed {
         const name = title(summary(child.meta.name?.split('/').pop() || hint.name || 'Agent')).slice(0, 32);
         const role = roleOf(name, child.meta.role);
         const task = child.note || (child.state.status === 'working' && child.state.detail) || role;
-        agents.push({ ...child.state, detail: describe(child), name, role, task, updatedAt: child.state.updatedAt || hint.at });
+        agents.push({ thread: child, ...child.state, detail: describe(child), name, role, task, updatedAt: child.state.updatedAt || hint.at });
         if (child.children.size) pending.push(child);
       }
     }
     if (agents.length > 8) agents.sort((a,b) => Number(b.status === 'working') - Number(a.status === 'working') || b.updatedAt - a.updatedAt);
     const root = this.root.state;
     const usage = this.root.usage;
+    const visible = agents.slice(0, 8);
+    const activeScreens = new Set([root.id, ...visible.map(a => a.id)]);
+    for (const t of this.threads.values()) {
+      if (!activeScreens.has(t.state.id)) this.visuals.clear(t.state.id);
+    }
+    const screens = await Promise.all(visible.map(async ({thread, ...agent}) => ({
+      ...agent, preview: await thread.screen.show(this.root.cwd, agent, this.visuals),
+    })));
     return { session: root.id, project: basename(this.root.cwd), turnId: root.turnId,
+      preview: await this.root.screen.show(this.root.cwd, root, this.visuals),
       usage: usage && usage.resetsAt * 1000 > Date.now() ? usage : null,
       task: this.root.note || (root.status === 'working' ? root.detail : 'Ready'),
-      active: root.status === 'working', detail: describe(this.root), tokens: root.tokens, updatedAt: root.updatedAt, agents: agents.slice(0,8) };
+      active: root.status === 'working', detail: describe(this.root), tokens: root.tokens, updatedAt: root.updatedAt, agents: screens };
   }
 }

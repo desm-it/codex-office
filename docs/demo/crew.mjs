@@ -1,8 +1,9 @@
 import { headshot } from './game-art.mjs';
 import { atOwnDesk, avatarSeed, codexPace, validPace, workSpeed } from './game-model.mjs';
 import { typingFrame, typingPlan, typingText } from './typing.mjs';
+import { isPreviewSource } from './feed.mjs';
 const tokenFormat = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
-const kinds = { code: 'Editor', text: 'Notes', terminal: 'Terminal', task: 'Assignment' };
+const kinds = { code: 'Editor', text: 'Notes', terminal: 'Terminal', task: 'Assignment', image: 'Image preview' };
 const motionLabels = {
   thinking: 'Thinking it through', watching: 'Checking on the team', pizza: 'Pizza break',
   'transfer-collect': 'Picking up work', 'transfer-carry': 'Delivering work',
@@ -34,7 +35,7 @@ export function codexProfile(snapshot) {
   const board = checklist ?? { title: snapshot.assignment?.title || (working ? 'Office update' : 'No current task'),
     state: working ? 'active' : 'queued', tasks: [] };
   const detail = snapshot.detail?.trim().split('\n').at(-1)?.trim();
-  const activity = detail && detail !== board.title ? detail : '';
+  const activity = detail && detail !== board.title ? detail : snapshot.preview?.title || '';
   const message = board.tasks.map(row => marks[row.state] + '  ' + row.title).join('\n');
   return { id: 'codex', name: 'Codex', role: 'Orchestrator', pace: codexPace, status,
     task: activity, meeting: snapshot.meeting, preview: { kind: 'dispatch', title: 'Tasks', headline: board.title, message,
@@ -91,13 +92,11 @@ function isAtOwnDesk(person, motion) {
   return atOwnDesk(cardActor(person, motion), motion?.layout);
 }
 
-function canTypePreview(display) {
-  return ['code', 'terminal'].includes(display?.kind) && display.mode !== 'read';
-}
-
 function trackMotion(node, motion) {
   if (motion) node.motion = motion;
-  if (node.finishTyping && !isAtOwnDesk(node.person, node.motion)) node.finishTyping();
+  if (!node.finishActivity && !node.awaitDesk) return;
+  if (isAtOwnDesk(node.person, node.motion)) node.awaitDesk?.();
+  else node.finishActivity?.();
 }
 
 function sourceLine(source) {
@@ -160,15 +159,15 @@ export function readingMotion(pre, line, random = Math.random) {
 
 function screenText(node, display, person) {
   const pre = element('pre');
-  const reading = display.mode === 'read' || display.kind === 'task' || display.kind === 'text';
+  const reading = display.mode === 'read' || display.kind === 'task' || (display.kind === 'text' && display.mode !== 'write');
   const code = display.kind === 'code';
   const terminal = display.kind === 'terminal';
-  const busy = ['working', 'revising', 'handoff'].includes(person.status) || (reading && person.status === 'queued');
-  const followsTail = !reading;
+  const busy = ['working', 'revising'].includes(person.status);
   const source = display.kind === 'text' ? display.content.replace(/\[([^\]\n]+)\]\(<\/[^>\n]+>\)/g, '$1') : display.content;
-  const typed = !reading && (code || terminal) ? typingText(source) : null;
-  const content = typed ? typed.fixed + typed.tail.join('') : source.slice(0, 3500);
-  pre.classList.toggle('crew-tail', followsTail);
+  const typed = reading ? null : typingText(source, display.added);
+  const content = reading || node.expanded ? source : typed.fixed + typed.tail.join('');
+  pre.classList.toggle('crew-tail', !reading);
+  if (node.expanded) pre.tabIndex = 0;
   node.surface.replaceChildren(pre);
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   const speed = workSpeed(person.pace);
@@ -178,11 +177,17 @@ function screenText(node, display, person) {
   let done = false;
   const fill = () => {
     pre.replaceChildren(code ? sourceLine(content) : content);
-    if (followsTail) pre.scrollTop = pre.scrollHeight;
+    if (!reading) pre.scrollTop = pre.scrollHeight;
   };
   const atDesk = () => isAtOwnDesk(node.person, node.motion);
-  if (!busy || !(reading || code || terminal) || (!reading && (reduce.matches || !atDesk()))) {
+  if (!busy || reduce.matches || !atDesk()) {
     fill();
+    // A worker can start reporting before the welcome walk has finished.
+    // Play only the latest pending event, once, on arriving at the chair.
+    if (busy && !reduce.matches && (person.id === 'codex' || Number.isInteger(person.seat))) node.awaitDesk = () => {
+      node.awaitDesk = null;
+      screenText(node, display, node.person);
+    };
     return;
   }
   const finish = () => {
@@ -191,13 +196,15 @@ function screenText(node, display, person) {
     cancelAnimationFrame(frame);
     reduce.removeEventListener('change', motionChange);
     node.finishActivity = null;
-    if (!reading) {
-      node.finishTyping = null;
-      fill();
-    }
+    if (!reading) fill();
   };
   node.finishActivity = finish;
-  if (!reading) node.finishTyping = finish;
+  if (node.expanded) {
+    // Let the user inspect or select the preview without fighting auto-scroll.
+    for (const event of ['pointerdown', 'wheel', 'keydown']) {
+      pre.addEventListener(event, finish, { once: true, passive: true });
+    }
+  }
   // Replay only the current event. A subsequent event supersedes this one.
   let step;
   if (reading) {
@@ -205,7 +212,8 @@ function screenText(node, display, person) {
     pre.classList.add('crew-reading');
     step = readingMotion(pre, parseFloat(getComputedStyle(pre).lineHeight));
   } else {
-    const { fixed, tail } = typed;
+    const { tail } = typed;
+    const fixed = node.expanded ? content.slice(0, content.length - tail.join('').length) : typed.fixed;
     const seed = person.avatar ?? avatarSeed(person.id);
     const beats = typingPlan(tail, seed, avatarSeed(content), terminal);
     const active = element('span', '', 'crew-typing');
@@ -224,7 +232,7 @@ function screenText(node, display, person) {
     };
   }
   function advance(now) {
-    if (!pre.isConnected || (!reading && !atDesk())) return finish();
+    if (!pre.isConnected || !atDesk()) return finish();
     elapsed += Math.min(80, now - (previous ?? now)) * speed;
     previous = now;
     if (step(elapsed)) finish();
@@ -232,17 +240,56 @@ function screenText(node, display, person) {
   }
   function motionChange() {
     cancelAnimationFrame(frame);
-    if (reduce.matches) {
-      if (!reading) finish();
-    } else if (!reading && !atDesk()) {
-      finish();
-    } else {
+    if (reduce.matches || !atDesk()) finish();
+    else {
       previous = undefined;
       frame = requestAnimationFrame(advance);
     }
   }
   reduce.addEventListener('change', motionChange);
   motionChange();
+}
+
+export function clearPreview(node) {
+  node.finishActivity?.();
+  node.awaitDesk = null;
+  node.lastPreview = null;
+  node.surface.replaceChildren();
+}
+
+// Cards and expanded desks consume the same preview. A poll alone must never
+// replay typing, reset a user's scroll position, or refetch an unchanged image.
+export function renderPreview(node, person, motion, display) {
+  node.person = person;
+  node.motion = motion;
+  const animate = Boolean(display?.content) && ['working', 'revising'].includes(person.status);
+  const sequence = display?.kind === 'image' ? null : display?.sequence;
+  const key = JSON.stringify([person.id, display?.kind, display?.title, display?.mode,
+    sequence, display?.src, display?.content, display?.board, animate]);
+  if (key === node.lastPreview) {
+    trackMotion(node, motion);
+    return;
+  }
+  clearPreview(node);
+  node.lastPreview = key;
+  node.surface.dataset.kind = display?.kind ?? 'standby';
+  if (display?.board) taskList(node.surface, display.board);
+  else if (display?.canvas instanceof HTMLCanvasElement) {
+    // The sample illustrations are local canvases. Keep the original in its card.
+    const canvas = node.expanded ? display.canvas.cloneNode() : display.canvas;
+    if (node.expanded) canvas.getContext('2d').drawImage(display.canvas, 0, 0);
+    node.surface.replaceChildren(canvas);
+  } else if (display?.kind === 'image' && isPreviewSource(display.src)) {
+    const image = element('img', '', 'work-image');
+    image.alt = display.title;
+    image.referrerPolicy = 'no-referrer';
+    image.addEventListener('error', () => {
+      if (node.surface.contains(image)) image.replaceWith(element('p', 'Image unavailable', 'crew-standby'));
+    }, { once: true });
+    image.src = display.src;
+    node.surface.replaceChildren(image);
+  } else if (display?.content) screenText(node, display, person);
+  else node.surface.replaceChildren(element('p', 'Screen ready', 'crew-standby'));
 }
 
 function action(person, actor) {
@@ -502,30 +549,11 @@ export class CrewCards {
     node.task.hidden = !node.task.textContent;
     node.task.title = node.task.textContent;
     node.paper.hidden = !person.printed;
-    node.person = person;
-    trackMotion(node, motion);
     const display = person.preview;
     const heading = display?.title || kinds[display?.kind] || 'Workstation';
     if (node.screenType.textContent !== heading) node.screenType.textContent = heading;
     node.screenType.title = heading;
-    const event = display?.sequence ?? (display?.mode ? display.at : undefined);
-    const typing = canTypePreview(display) &&
-      ['working', 'revising', 'handoff'].includes(person.status);
-    const key = JSON.stringify([display?.kind, display?.title, display?.mode, event, typing, display?.content, display?.headline, display?.message, display?.detail, display?.board]);
-    if (key === node.lastPreview) {
-      if (!['queued', 'working', 'revising', 'handoff'].includes(person.status)) node.finishActivity?.();
-      return;
-    }
-    node.finishActivity?.();
-    node.lastPreview = key;
-    node.surface.dataset.kind = display?.kind ?? 'standby';
-    if (display?.board) taskList(node.surface, display.board);
-    else if (display?.canvas instanceof HTMLCanvasElement) node.surface.replaceChildren(display.canvas);
-    else if (display?.content) {
-      screenText(node, display, person);
-    } else {
-      node.surface.replaceChildren(element('p', 'Screen ready', 'crew-standby'));
-    }
+    renderPreview(node, person, motion, display);
   }
 
   // Warnings and scorecards share one dialog, with the same keyboard and focus behavior.
@@ -623,7 +651,7 @@ export class CrewCards {
     const ids = new Set(people.map(person => person.id));
     for (const [id, node] of this.cards) {
       if (ids.has(id)) continue;
-      node.finishActivity?.();
+      clearPreview(node);
       this.screenSize.unobserve(node.surface);
       node.card.remove();
       this.cards.delete(id);
@@ -677,8 +705,7 @@ export class CrewCards {
     const thought = speaking ? '' : actor?.thought ?? '';
     if (node.thought.textContent !== thought) node.thought.textContent = thought;
     node.thought.hidden = !thought;
-    const seated = canTypePreview(node.person.preview) ? isAtOwnDesk(node.person, node.motion) :
-      !actor || (!actor.path.length && actor.action === 'desk');
+    const seated = isAtOwnDesk(node.person, node.motion);
     const busy = String(working && seated);
     if (node.card.dataset.busy !== busy) node.card.dataset.busy = busy;
     node.card.dataset.state = trip ? 'working' : node.person.status;

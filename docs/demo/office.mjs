@@ -1,12 +1,13 @@
 import { OfficeGame } from './game.mjs';
 import { headshot } from './game-art.mjs';
-import { CrewCards, codexProfile } from './crew.mjs';
+import { CrewCards, codexProfile, renderPreview, clearPreview } from './crew.mjs';
 import { FloorFeed } from './feed.mjs';
 
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has('demo') || location.pathname.includes('/demo/');
 const feed = new FloorFeed();
 const dialog = $('desk-detail');
+const expanded = { surface: $('detail-preview'), expanded: true };
 const crew = new CrewCards($('crew-grid'), { openDesk, floor: document.querySelector('.game') });
 const game = new OfficeGame({
   map: $('scene'), canvas: $('office-map'), hotspots: $('hotspots'),
@@ -82,22 +83,32 @@ function updateDesk() {
   info.append(heading, element('p', person.role + (amount == null ? '' : ' · ' + numbers.format(amount) + ' tokens')));
   $('detail-identity').replaceChildren(headshot(person), info);
   const title = lead ? current.checklist.title : person.task;
-  const label = lead ? person.preview.message : person.preview.title;
+  const display = lead ? current.preview : person.preview;
+  const label = display?.title || '';
   $('detail-assignment').replaceChildren(element('h3', title), element('p', label));
-  const content = lead ? current.detail : person.detail;
+  expanded.surface.hidden = !display;
+  if (display) renderPreview(expanded, person, game.motion, display);
+  else clearPreview(expanded);
+  const content = lead ? current.detail : '';
   $('detail-work').hidden = !content;
   if ($('detail-work').textContent !== content) $('detail-work').textContent = content;
+  const tasks = lead ? person.preview.message : '';
+  $('detail-tasks').hidden = !tasks;
+  if ($('detail-tasks').textContent !== tasks) $('detail-tasks').textContent = tasks;
 }
 
 function openDesk(id, source) {
   if (!current) return;
   selected = id;
   trigger = source;
-  updateDesk();
   dialog.showModal();
+  updateDesk();
   dialog.querySelector('.detail-scroll').scrollTop = 0;
 }
-dialog.addEventListener('close', () => trigger?.focus({ preventScroll: true }));
+dialog.addEventListener('close', () => {
+  clearPreview(expanded);
+  trigger?.focus({ preventScroll: true });
+});
 dialog.addEventListener('click', event => {
   if (event.target !== dialog) return;
   const rect = dialog.getBoundingClientRect();
@@ -127,13 +138,15 @@ async function poll() {
       current.checklist.state = 'queued';
       game.sync(current, current.employees);
       crew.sync([codexProfile(current), ...current.employees], game.motion, current.reviewError);
+      if (dialog.open) updateDesk();
     }
     offline = true;
     showUsage(null);
     connection('offline', 'Reconnecting');
     $('summary').textContent = current ? 'Last known office' : 'Waiting for this chat';
   } finally {
-    setTimeout(poll, 1000);
+    const active = !offline && !document.hidden && (current?.activeId || feed.deliveries.size);
+    setTimeout(poll, active ? 600 : 1000);
   }
 }
 
@@ -141,8 +154,20 @@ if (demo) {
   const { example, examplePreview } = await import('./demo.mjs');
   connection('demo', 'Demo');
   const start = Date.now();
-  const illustrations = new Map(example(0).agents.map(person => [person.id, examplePreview(person)]));
-  const show = () => apply(example(Date.now() - start), illustrations);
+  // Keep the original canvases across polls and loops. Only the stage
+  // changes, so an open desk and the card always show the same revision.
+  const frames = new Map();
+  const illustrations = new Map();
+  const show = () => {
+    const source = example(Date.now() - start);
+    for (const person of source.agents) {
+      if (!Number.isInteger(person.stage)) continue;
+      const key = person.id + ':' + person.stage;
+      if (!frames.has(key)) frames.set(key, examplePreview(person, person.stage));
+      illustrations.set(person.id, frames.get(key));
+    }
+    apply(source, illustrations);
+  };
   show();
   setInterval(show, 800);
 } else poll();

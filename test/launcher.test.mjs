@@ -5,13 +5,13 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const launcher = fileURLToPath(new URL('../plugins/codex-office/office.mjs', import.meta.url));
 const run = promisify(execFile);
 
-function chat(home, project, name) {
+function chat(home, project, name, extra = []) {
   const cwd = join(home, project);
   const thread = randomUUID();
   const child = randomUUID();
@@ -32,7 +32,7 @@ function chat(home, project, name) {
     { type: 'item_completed', thread_id: thread,
       item: { type: 'SubAgentActivity', kind: 'started', agent_thread_id: child, agent_path } },
   ]);
-  write(child, { parent_thread_id: thread, thread_source: 'subagent', agent_path }, [{ type: 'task_started' }]);
+  write(child, { parent_thread_id: thread, thread_source: 'subagent', agent_path }, [{ type: 'task_started' }, ...extra]);
   return async (...args) => {
     const { stdout } = await run(process.execPath, [launcher, ...args], { cwd, env, timeout: 15_000 });
     return stdout.trim();
@@ -92,5 +92,43 @@ test('parallel opens share a viewer, and each project and chat has an independen
   } finally {
     await Promise.allSettled([a('stop'), b('stop'), sibling('stop')]);
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('design images follow native file URLs, refresh in place, and stay inside their private office', async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'office-design-')));
+  const path = join(home, 'Design space', 'sketch.office.svg');
+  const office = chat(home, 'Design space', 'maya', [
+    { type: 'item_completed', item: {type:'ImageView', path:pathToFileURL(path).href} },
+    { type: 'task_complete' },
+  ]);
+  const draw = color => writeFileSync(path, '<svg width="32" height="32"><rect width="32" height="32" fill="' + color + '"/></svg>');
+  try {
+    draw('red');
+    const url = await office('open');
+    const preview = async () => (await state(url)).agents[0].preview;
+    const first = await preview();
+    assert.equal(first.kind, 'image');
+    assert.match(first.src, /^\.\/preview\/[a-f0-9]{32}$/);
+    const endpoint = new URL(first.src, url);
+    const image = await request(endpoint);
+    assert.equal(image.headers.get('content-type'), 'image/svg+xml');
+    assert.match(image.headers.get('content-security-policy'), /sandbox/);
+    assert.match(await image.text(), /fill="red"/);
+    assert.equal((await request(new URL('/' + first.src.slice(2), url))).status, 404);
+    assert.equal((await request(endpoint, {headers:{ Origin:'https://example.org' }})).status, 404);
+    assert.equal((await request(url + 'preview/sketch.office.svg')).status, 404);
+    assert.deepEqual(await preview(), first);
+    draw('blue');
+    const second = await preview();
+    assert.notEqual(second.src, first.src);
+    assert.equal((await request(endpoint)).status, 404);
+    assert.match(await (await request(new URL(second.src, url))).text(), /fill="blue"/);
+    rmSync(path);
+    assert.equal(await preview(), undefined);
+    assert.equal((await request(new URL(second.src, url))).status, 404);
+  } finally {
+    await office('stop').catch(() => {});
+    rmSync(home, { recursive:true, force:true });
   }
 });

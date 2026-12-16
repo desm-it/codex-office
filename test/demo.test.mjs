@@ -3,9 +3,58 @@ import { test } from 'node:test';
 import { example } from '../plugins/codex-office/viewer/demo.mjs';
 import { FloorFeed } from '../plugins/codex-office/viewer/feed.mjs';
 import { OfficeMotion } from '../plugins/codex-office/viewer/game-model.mjs';
+import { typingText } from '../plugins/codex-office/viewer/typing.mjs';
 
 const origin = 1_800_000_000_000;
 const frame = ms => example(ms, origin + ms);
+
+test('Juno reads a complete file then types only the added lines throughout the demo', () => {
+  const feed = new FloorFeed();
+  let previous, early = 0, later = 0;
+  for (let ms = 0; ms < 84_000; ms += 800) {
+    const snapshot = feed.read(frame(ms), origin + ms);
+    const { preview } = snapshot.employees.find(p => p.name === 'Juno');
+    assert.equal(preview.kind, 'code');
+    assert.equal(preview.title, 'route.js');
+    assert.ok(preview.content.split('\n').length >= 20);
+    if (ms < 4000) assert.equal(preview.mode, 'read');
+    if (preview.sequence === previous?.sequence) {
+      assert.deepEqual(preview, previous);
+      continue;
+    }
+    if (preview.mode === 'write') {
+      const { fixed, tail } = typingText(preview.content, preview.added);
+      assert.equal(fixed, previous.content);
+      assert.equal(tail.join('').length, preview.added);
+      assert.equal(fixed + tail.join(''), preview.content);
+      if (ms < 15_000) early++;
+      if (ms >= 41_600) later++;
+    }
+    previous = preview;
+  }
+  assert.ok(early >= 3 && later >= 3);
+});
+
+test('design stages, terminal updates and document edits have separate timelines', () => {
+  const agent = (ms, name) => frame(ms).agents.find(p => p.name === name);
+  for (const ms of [0, 42_400]) {
+    assert.equal(agent(ms, 'Aya').stage, 0);
+    assert.equal(agent(ms + 4800, 'Aya').stage, 1);
+    assert.equal(agent(ms + 9600, 'Aya').stage, 2);
+    assert.equal(agent(ms + 30_400, 'Aya').stage, 2);
+    assert.equal(agent(ms, 'Pip').stage, 2);
+  }
+  const tests = agent(6400, 'Kit').preview;
+  assert.equal(tests.kind, 'terminal');
+  assert.equal(tests.mode, 'read');
+  assert.match(tests.content, /pass 3/);
+  assert.notEqual(tests.content, agent(4000, 'Kit').preview.content);
+  assert.equal(agent(0, 'Zoe').preview.mode, 'read');
+  assert.equal(agent(6400, 'Remy').preview.mode, 'write');
+  assert.match(agent(65_600, 'Remy').preview.content, /Platform 3/);
+  assert.equal(agent(0, 'Theo').preview.mode, 'write');
+  assert.equal(agent(4800, 'Theo').preview.mode, 'read');
+});
 
 test('demo keeps a stable opening, distinct faces, a usage window and an inspectable warning', () => {
   const opening = frame(0);

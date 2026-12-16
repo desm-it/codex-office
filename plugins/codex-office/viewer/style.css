@@ -64,7 +64,15 @@ h1, h2, h3, p { margin: 0; }
 .office-usage meter::-webkit-meter-optimum-value { background: #996783; border-radius: 2px; }
 .office-usage meter::-moz-meter-bar { background: #996783; border-radius: 2px; }
 .connection[data-state="demo"] i { background: #ffd994; border-radius: 50%; }
-#detail-work { border-radius: 5px; background: #372b3e; color: #fff3df; }
+#detail-work, #detail-tasks {
+  margin-top: 10px; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: 13px/1.5 var(--sans); color: var(--muted);
+}
+#detail-tasks { padding: 10px 12px; border-radius: 5px; background: #372b3e; color: #fff3df; }
+#detail-preview { border-radius: 5px; max-height: 53dvh; }
+#detail-preview pre { overflow: auto; padding: 12px; font-size: 13px; }
+#detail-preview pre:focus-visible { outline: 2px solid #d6a384; outline-offset: -2px; }
+#detail-preview canvas { object-fit: contain; }
 .message { margin-top: 7px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .message.error { color: #8a373f; }
 

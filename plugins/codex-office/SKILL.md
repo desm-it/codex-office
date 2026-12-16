@@ -25,6 +25,12 @@ sh "/absolute/path/to/open.sh" brief 'Fix the navigation' 'Maya|Designer|Review 
 
 This updates labels in memory. It never creates an agent. Check the visible count in the reply before saying the team is on the floor. If a name is missing, verify the spelling against the app's Subagents list and retry the brief once after a few seconds. If still missing, report that the viewer has yet to confirm the hire. Do not spawn a duplicate. The viewer follows actual starts, updates and completions automatically. Review the work before reporting success. An animation does not establish approval or deployment. If the app cannot spawn subagents, report this and leave the office empty.
 
+## Show work as it happens
+
+The local viewer picks up successful patches, recognizable project file reads, selected test and build diagnostics, image writes and supported image generation results. It animates real excerpts when the app records each operation. Keep normal work in the native tools. Use clear file paths and focused reads when practical. Never manufacture activity, copy secrets to a preview or present a replay as live keystrokes.
+
+When assigning visual work, ask the designer to show intermediate versions as well as the final one. Prefer the actual artwork. For a web layout, capture a screenshot of the relevant component in the browser. When an export needs an explicit handoff, save a safe image such as `layout.office.png` in a non-hidden project output folder and have the worker inspect it with `view_image`. Reuse the same path for each revision. The office follows that file automatically. Use an ignored output directory when appropriate and keep scratch previews out of commits. Never include chat chrome, private viewer URLs, credentials or sensitive content. Ordinary input images stay off the cards.
+
 ## Review deliveries
 
 Inspect each completed subagent's work, run appropriate checks, and record a grade before reassigning that employee. Grade each completed turn once. Skip blocked, interrupted or unassessable work. Do not grade a task just because the agent stopped. These example commands show alternative outcomes for different assignments.

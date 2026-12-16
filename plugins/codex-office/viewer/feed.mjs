@@ -5,6 +5,25 @@ const text = (value, limit = 400) => typeof value === 'string' ? value.trim().sl
 const tokens = number => Number.isSafeInteger(number) && number >= 0 ? number : null;
 const working = person => person.status === 'working';
 
+// Never turn an arbitrary path, URL, or markup from a conversation into media.
+const previewKinds = { code: 'Editor', terminal: 'Terminal', text: 'Notes', image: 'Image preview' };
+export const isPreviewSource = src => typeof src === 'string' && /^\.\/preview\/[a-zA-Z0-9_-]{1,160}$/.test(src);
+function preview(value) {
+  if (typeof value?.kind !== 'string' || !Object.hasOwn(previewKinds, value.kind)) return null;
+  const { kind, sequence, src } = value;
+  const title = text(value.title, 120) || previewKinds[kind];
+  const key = Number.isSafeInteger(sequence) ? sequence : text(sequence, 160);
+  if (kind === 'image') {
+    if (!isPreviewSource(src)) return null;
+    return { kind, title, sequence: key, src };
+  }
+  if (typeof value.content !== 'string' || !value.content.trim()) return null;
+  const mode = value.mode === 'read' || (kind === 'text' && value.mode !== 'write') ? 'read' : 'write';
+  const content = mode === 'read' ? value.content.slice(0, 8000) : value.content.slice(-8000);
+  const added = Number.isSafeInteger(value.added) && value.added > 0 && value.added <= content.length;
+  return { kind, title, sequence: key, mode, content, ...(added && { added: value.added }) };
+}
+
 function normalize(agent) {
   const role = text(agent.role, 60) || 'Subagent';
   const task = text(agent.task, 2000);
@@ -20,7 +39,7 @@ function normalize(agent) {
     lastVerdict: agent.lastVerdict, warning: agent.warning, usefulness: agent.usefulness, reviewCount: agent.reviewCount,
     peerAverage: agent.peerAverage, mood: agent.mood, checkInCount: agent.checkInCount,
     status: status === 'working' ? 'working' : 'idle', result: status,
-    preview: {
+    preview: preview(agent.preview) ?? {
       kind, content: detail || task || 'Waiting for an assignment.',
       title: status === 'failed' ? 'Needs attention' : status === 'complete' ? 'Result' :
         ({ terminal: 'Terminal', code: 'Editor', text: 'Activity', task: 'Assignment' })[kind],
@@ -167,6 +186,7 @@ export class FloorFeed {
     return {
       serverNow: now, activeId: active ? state.session : null, employees, activity, reviewVisit, speech,
       usage: state.usage ?? null, checkIn: state.checkIn ?? null, reviewError: state.reviewError,
+      preview: preview(state.preview),
       project: text(state.project, 120) || 'Local project', tokens: tokens(state.tokens), detail: text(state.detail, 8000),
       checklist: { title: text(state.task, 2000) || (active ? 'Current assignment' : 'Ready for a task'),
         state: active ? 'active' : reviewVisit ? 'review' : tasks.some(t => t.state === 'attention') ? 'attention' : tasks.length ? 'done' : 'queued', tasks },

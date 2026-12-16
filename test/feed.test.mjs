@@ -203,3 +203,65 @@ test('native turns have stable private keys and live Codex activity', async t =>
   f.append(f.child, f.event('task_started', {turn_id:randomUUID()}));
   assert.notEqual((await feed.snapshot()).agents[0].turnId,turn);
 });
+
+test('native read, edit and test previews track a single employee and never replay on polls', async t => {
+  const f = fixture(t);
+  const path = join(f.cwd, 'screen.js');
+  const content = 'function layout() {\n  const width = 25;\n  return width * 2;\n}\n';
+  appendFileSync(path, content);
+  const command = (command, output) => f.item(f.child, 'CommandExecution', {
+    status: 'completed', exit_code: 0, cwd: f.cwd, command: ['/bin/zsh','-lc',command], aggregated_output: output,
+  });
+  f.append(f.root, f.meta(f.root), f.start(), f.spawn(), f.item(f.root, 'CommandExecution',
+    { status: 'completed', exit_code: 0, command: 'cat screen.js', aggregated_output: content }));
+  f.append(f.child, f.childMeta(), f.start(), command("sed -n '2,3p' screen.js", content.split('\n').slice(1,3).join('\n')));
+  const feed = f.open();
+  const first = await feed.snapshot();
+  assert.equal(first.preview.title, 'screen.js:1');
+  const read = first.agents[0].preview;
+  assert.equal(read.mode, 'read');
+  assert.equal(read.title, 'screen.js:2');
+  assert.equal(read.content, '  const width = 25;\n  return width * 2;');
+  f.append(f.child, f.item(f.child, 'FileChange', { status: 'completed', changes: {
+    [path]: {type:'update', unified_diff:'@@ -2,2 +2,2 @@\n   const width = 25;\n-  return OLD;\n+  return width * 2;\n'}
+  }}));
+  const code = (await feed.snapshot()).agents[0].preview;
+  assert.equal(code.mode, 'write');
+  assert.equal(code.content.slice(-code.added), '  return width * 2;');
+  assert.ok(code.content.startsWith('function layout()'));
+  assert.ok(code.sequence > read.sequence);
+  assert.deepEqual((await feed.snapshot()).agents[0].preview, code);
+  f.append(f.child, command('node --test','SECRET_OUTPUT\n✔ handoff\nℹ pass 1\n'), f.event('task_complete'));
+  const last = await feed.snapshot();
+  assert.equal(last.agents[0].preview.kind, 'terminal');
+  assert.equal(last.agents[0].preview.content, '✔ handoff\nℹ pass 1');
+  assert.deepEqual(last.preview, first.preview);
+  f.append(f.child, f.start());
+  assert.equal((await feed.snapshot()).agents[0].preview, undefined);
+});
+
+test('screen data excludes inherited work, links, private files and arbitrary stdout', async t => {
+  const f = fixture(t);
+  const { symlinkSync, linkSync } = await import('node:fs');
+  for (const name of ['.env.js', 'credentials.json','app.js']) appendFileSync(join(f.cwd, name), 'HIDDEN_MARKER');
+  const outside = join(f.other, 'docs.md');
+  appendFileSync(outside, 'HIDDEN_MARKER');
+  symlinkSync(outside, join(f.cwd, 'alias.md'));
+  linkSync(outside, join(f.cwd, 'hard.md'));
+  const read = (name, output = 'HIDDEN_MARKER') => f.item(f.child, 'CommandExecution', {
+    command: ['cat',name], status:'completed', exit_code:0, aggregated_output:output,
+  });
+  f.append(f.root, f.meta(f.root), f.start(), f.spawn());
+  f.append(f.child, f.childMeta({subagent_history_start_ordinal: 2}), read('app.js'),
+    ...['.env.js','credentials.json', outside,'alias.md','hard.md'].map(name => read(name)));
+  const feed = f.open();
+  assert.equal((await feed.snapshot()).agents[0].preview, undefined);
+  const notes = 'Hello\nconst API_KEY = "PRIVATE_VALUE"\nhttps://example.test/PRIVATE_VALUE\n';
+  appendFileSync(join(f.cwd,'notes.md'), notes);
+  f.append(f.child, read('notes.md'));
+  assert.equal((await feed.snapshot()).agents[0].preview, undefined);
+  f.append(f.child, read('notes.md', notes));
+  const state = await feed.snapshot();
+  assert.match(state.agents[0].preview.content, /Hello/);
+  assert.doesNotMatch(JSON.stringify(state), /PRIVATE_VALUE|HIDDEN_MARKER/);
+});

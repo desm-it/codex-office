@@ -10,13 +10,18 @@ export function typingHabits(seed) {
 }
 
 const segmenter = typeof Intl.Segmenter === 'function' && new Intl.Segmenter('en', { granularity: 'grapheme' });
-export function typingText(source) {
+export function typingText(source, added) {
   // Break at grapheme boundaries even if a preview limit falls inside an emoji.
   const chars = segmenter ? Array.from(segmenter.segment(source), item => item.segment) : Array.from(source);
   let start = 0, split = chars.length, length = source.length;
   while (length > 3500) length -= chars[start++].length;
-  while (split > start && !chars[split - 1].trim()) split--;
-  while (split > start && !chars[split - 1].includes('\n')) split--;
+  if (added) {
+    let remaining = added;
+    while (split > start && remaining >= chars[split - 1].length) remaining -= chars[--split].length;
+  } else {
+    while (split > start && !chars[split - 1].trim()) split--;
+    while (split > start && !chars[split - 1].includes('\n')) split--;
+  }
   split = Math.max(start, split, chars.length - 180);
   return { fixed: chars.slice(start, split).join(''), tail: chars.slice(split) };
 }

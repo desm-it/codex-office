@@ -57,7 +57,7 @@ async function serve() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     const send = (code, data, mime = 'text/plain') => {
-      res.writeHead(code, { 'Content-Type': mime + '; charset=utf-8' });
+      res.writeHead(code, { 'Content-Type': mime.startsWith('image/') ? mime : mime + '; charset=utf-8' });
       res.end(data);
     };
     try {
@@ -120,6 +120,13 @@ async function serve() {
         // performance conversation while the game is busy with an assignment.
         const advance = floor === 'ready';
         return send(200, JSON.stringify(reviews.snapshot(state, {advance})), 'application/json');
+      }
+      if (name.startsWith('preview/')) {
+        const image = feed.asset(name);
+        if (!image) return send(404, 'Not found');
+        res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox; base-uri 'none'; frame-ancestors 'none'");
+        return send(200, image.body, image.mime);
       }
       const resource = files.get(name);
       if (!resource) return send(404, 'Not found');

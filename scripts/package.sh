@@ -8,6 +8,7 @@ src=plugins/codex-office
 dest=$staging/codex-office
 mkdir -p "$dest/viewer" docs/demo dist
 cp "$src"/SKILL.md "$src"/open.sh "$src"/office.mjs "$src"/feed.mjs "$src"/reviews.mjs "$dest/"
+cp "$src"/screens.mjs "$src"/work-events.mjs "$src"/visuals.mjs "$dest/"
 for asset in "$src"/viewer/*.mjs "$src"/viewer/*.html "$src"/viewer/*.svg "$src"/viewer/*.css; do
   cp "$asset" "$dest/viewer/"
   cp "$asset" docs/demo/
