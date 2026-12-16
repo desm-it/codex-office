@@ -275,6 +275,36 @@ function screenText(node, display, person) {
   motionChange();
 }
 
+function testScreen(node, display) {
+  const { status, total, passed, failed, skipped } = display.qa;
+  const runner = element('div', '', 'crew-qa');
+  runner.dataset.status = status;
+  const label = { running: 'Running tests', passed: 'Tests passed', failed: 'Run failed', incomplete: 'Unconfirmed' };
+  const header = element('div', '', 'qa-head');
+  header.append(element('strong', label[status]));
+  const bar = element('div', '', 'qa-bar');
+  bar.setAttribute('aria-hidden', 'true');
+  if (total != null) header.append(element('span', total + (total === 1 ? ' test' : ' tests')));
+  runner.append(header, bar);
+  if (total) {
+    const counts = element('div', '', 'qa-counts');
+    for (const [name, count] of [['passed', passed], ['failed', failed], ['skipped', skipped]]) {
+      if (!count) continue;
+      const segment = element('i', '', 'qa-' + name);
+      segment.style.flexGrow = String(count);
+      bar.append(segment);
+      counts.append(element('span', count + ' ' + name, 'qa-' + name));
+    }
+    runner.append(counts);
+  }
+  if (status !== 'running') {
+    const output = element('pre', display.content);
+    if (node.expanded) output.tabIndex = 0;
+    runner.append(output);
+  }
+  node.surface.replaceChildren(runner);
+}
+
 export function clearPreview(node) {
   node.finishActivity?.();
   node.awaitDesk = null;
@@ -287,10 +317,10 @@ export function clearPreview(node) {
 export function renderPreview(node, person, motion, display) {
   node.person = person;
   node.motion = motion;
-  const animate = Boolean(display?.content) && ['working', 'revising'].includes(person.status);
+  const animate = !display?.qa && Boolean(display?.content) && ['working', 'revising'].includes(person.status);
   const sequence = display?.kind === 'image' ? null : display?.sequence;
   const key = JSON.stringify([person.id, display?.kind, display?.title, display?.mode,
-    sequence, display?.src, display?.content, display?.board, display?.slide, animate]);
+    sequence, display?.src, display?.content, display?.board, display?.slide, display?.qa, animate]);
   if (key === node.lastPreview) {
     trackMotion(node, motion);
     return;
@@ -300,6 +330,7 @@ export function renderPreview(node, person, motion, display) {
   node.surface.dataset.kind = display?.kind ?? 'standby';
   if (display?.slide) showSlide(node.surface, display.slide);
   else if (display?.board) taskList(node.surface, display.board);
+  else if (display?.kind === 'terminal' && display.qa) testScreen(node, display);
   else if (display?.canvas instanceof HTMLCanvasElement) {
     // The sample illustrations are local canvases. Keep the original in its card.
     const canvas = node.expanded ? display.canvas.cloneNode() : display.canvas;

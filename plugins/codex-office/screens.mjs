@@ -53,6 +53,8 @@ async function render(root, id, visuals, event) {
   const { kind, sequence } = event;
   if (kind === 'terminal' || kind === 'web') {
     const content = clean(event.content);
+    if (event.qa) return { kind, mode: 'read', content: content || 'No test summary recorded',
+      title: 'Test run', qa: event.qa, sequence };
     if (!content.trim()) return;
     return { kind: kind === 'web' ? 'text' : kind, mode: 'read', content, sequence,
       title: kind === 'web' ? 'Sources' : 'Terminal · exit ' + event.exitCode };
@@ -157,6 +159,9 @@ export class WorkScreen {
         this.current = this.design = { ...this.design, src: updated.url };
       }
     }
-    return status === 'complete' && this.design ? this.design : this.current;
+    if (this.current?.qa?.status === 'running' && status !== 'working') {
+      this.current = { ...this.current, qa: { status: 'incomplete' }, content: 'No final test result recorded' };
+    }
+    return status === 'complete' && this.design && !this.current?.qa ? this.design : this.current;
   }
 }

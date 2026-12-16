@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "codex-office",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "A live pixel-art office for this conversation's native Codex subagents.",
   "author": { "name": "desm-it" },
   "homepage": "https://desm-it.github.io/codex-office/",

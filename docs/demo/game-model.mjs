@@ -272,7 +272,8 @@ export function personality(person) {
 // All three views (projector, card and open desk) use the same assignment header.
 export function slideHeading(motion) {
   const line = motion.meetingLine;
-  if (!line) return 'Brainstorm';
+  if (!line) return motion.meeting?.kind === 'general' ? 'Team meeting' : 'Brainstorm';
+  if (line.decision) return 'Decision';
   return (line.actorIds ?? [line.actorId]).map(id =>
     id === 'codex' ? 'Codex' : motion.actors.get(id)?.person.name).filter(Boolean).join(' + ');
 }
@@ -504,6 +505,7 @@ export class OfficeMotion {
     this.meetingSeats = new Map();
     this.meetingLine = null;
     this.meetingElapsed = 0;
+    this.celebration = null;
     this.shownDeployments = shownDeployments;
     this.deploymentQueue = [];
     this.deployTask = null;
@@ -629,13 +631,7 @@ export class OfficeMotion {
     this.people = new Map(people.filter(person => this.layout.desks[person.seat] && person.employment !== 'dismissed' &&
       !this.seenDepartures.has(person.id)).map(person => [person.id, person]));
     const dismissals = new Set(snapshot.activity.filter(event => event.type === 'dismiss').map(event => event.employeeId));
-    // A hidden tab can have a queued kickoff when its parent turn ends.
-    // Retain a paused deck only while the same assignment is still active.
-    const obsolete = event => event && (snapshot.turnActive === false ||
-      (snapshot.turnId && snapshot.turnId !== event.id));
-    if (obsolete(this.meeting)) this.setMeeting(null);
-    if (obsolete(this.pendingMeeting)) this.pendingMeeting = null;
-    if (!obsolete(snapshot.meeting)) this.queueMeeting(snapshot.meeting);
+    this.syncMeetings(snapshot);
     if (this.visit?.pay && !this.people.has(this.visit.id)) this.visit = null;
     this.queue = this.queue.filter(item => !item.pay || this.people.has(item.id));
     if (this.breakPair?.ids.some(id => !canTakeBreak(this.people.get(id)))) this.endBreak();
@@ -688,6 +684,10 @@ export class OfficeMotion {
     if (planning && !this.planning) this.thinkingAfter = this.clock + 5;
     this.planning = planning;
     this.lead.person.checklist = snapshot.checklist;
+    this.lead.person.turnId = snapshot.turnId;
+    this.lead.person.preview = snapshot.preview ?? (snapshot.detail || snapshot.checklist?.title ? {
+      kind: 'text', mode: 'read', content: snapshot.detail || snapshot.checklist.title,
+    } : null);
     this.lead.person.working = Boolean(snapshot.activeId || snapshot.linked?.coordinator?.active);
     // A quick native job may finish before Codex gets to the desk. A printout
     // supersedes that briefing, including one interrupted by another review.
@@ -975,6 +975,17 @@ export class OfficeMotion {
 
   updateDeployment(dt, reduced, visible) {
     this.cancelUnavailableDeployment();
+    const party = this.celebration;
+    if (party) {
+      // The rack can celebrate while another desk is being briefed. Keep
+      // Codex's praise out of that conversation, and drop it if too late.
+      const waiting = party.praiseAt === null;
+      const expired = waiting ? this.time - party.at > 5000 : this.time - party.praiseAt >= 2400;
+      if (!visible || reduced || expired || this.meeting || this.checkIn ||
+          !reviewedDeployment(this.people.get(party.employeeId), party.report)) this.celebration = null;
+      else if (waiting && !this.floorBusy()) party.praiseAt = this.time;
+      else if (!waiting && this.floorBusy()) this.celebration = null;
+    }
     if (!visible) return;
     if (!this.deployTask) {
       if (!this.deploymentQueue.length) return;
@@ -1006,6 +1017,14 @@ export class OfficeMotion {
       if (task.progress < 1) return;
     }
     const next = deploymentNext[task.phase];
+    // This transition happens once per verified USB trip. Never celebrate a
+    // test, grade, snapshot, canceled pickup or return from a hidden tab.
+    if (next === 'success' && !reduced &&
+        reviewedDeployment(actor.person, task) && equals(actor.cell, this.layout.rackStop)) {
+      const { id, employeeId, turnId, at } = task;
+      this.celebration = { employeeId, at: this.time, praiseAt: this.floorBusy() ? null : this.time,
+        report: { id, employeeId, turnId, at } };
+    }
     if (next) this.setDeploymentPhase(actor, next);
     else this.finishDeployment(actor);
   }
@@ -1019,6 +1038,25 @@ export class OfficeMotion {
 
   kickoffGuest(id) {
     return this.meetingSeats.has(id) || this.pendingMeeting?.attendees.includes(id);
+  }
+
+  syncMeetings(snapshot) {
+    // Recorded decisions can finish after a quick task ends. An automatic
+    // kickoff only makes sense while the parent is still assigning work.
+    const decks = snapshot.meetings ?? [];
+    const obsolete = (event, elapsed) => event && (event.turnId
+      ? event.turnId !== snapshot.turnId || !decks.some(deck => deck.id === event.id)
+      : snapshot.turnActive === false || (snapshot.turnId && snapshot.turnId !== event.id) ||
+        (decks.length && !elapsed));
+    if (obsolete(this.meeting, this.meetingElapsed)) this.setMeeting(null);
+    if (obsolete(this.pendingMeeting, this.resumeSlide)) this.pendingMeeting = null;
+    // A real discussion supersedes an unpresented kickoff. Keep a deck
+    // already on screen (or paused for a review) in place until it ends.
+    if (decks.length) {
+      if (!this.meeting && !this.pendingMeeting) {
+        this.queueMeeting(decks.find(deck => !this.shownMeetings.has(deck.id)));
+      }
+    } else if (!obsolete(snapshot.meeting, 0)) this.queueMeeting(snapshot.meeting);
   }
 
   queueMeeting(event) {

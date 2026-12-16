@@ -1,6 +1,6 @@
-import { aquarium, checkInChair, atOwnDesk, slideHeading, avatarSeed, personality, codexPace, printerFrame, tile, validPace, workSpeed } from './game-model.mjs';
+import { aquarium, checkInChair, atOwnDesk, slideHeading, avatarSeed, personality, codexPace, printerFrame, tile, validPace } from './game-model.mjs';
 import { isVerdict, roleMark, speechLines, verdicts } from './speech.mjs';
-import { typingHabits } from './typing.mjs';
+import { paintMonitor } from './monitors.mjs';
 import { officeSeason } from './calendar.mjs';
 import { drawSeason } from './seasons.mjs';
 
@@ -9,22 +9,6 @@ const furniture = ['#d58a70', '#e3b46d', '#87aaa3', '#ac93c3', '#89a3c4', '#d485
 const shirts = ['#b65553', '#6469a2', '#4c857a', '#b86b3f', '#8a527e', '#50728c', '#9d893b', '#a65368'];
 const skin = ['#e9ad83', '#aa6d50', '#f4c398', '#bf7f56', '#81523e', '#dc9a71'];
 const hair = ['#3d292d', '#784737', '#3a3644', '#a86138', '#4d323b', '#d29358'];
-const glyphs = {
-  '>': '42024', '<': '12421', '=': '07070', '.': '00002', '/': '11244', ':': '02020',
-  '0': '75557', '1': '26227', '2': '71747', '3': '71717', '4': '55711', '5': '74717',
-  A: '25755', C: '74447', D: '65556', E: '74647', F: '74644', H: '55755', I: '72227',
-  L: '44447', M: '57555', N: '75655', O: '75557', P: '75644', Q: '75573', R: '75655',
-  S: '74717', T: '72222', U: '55557', V: '55552', W: '55775', X: '55255', Y: '55222',
-};
-const typing = {
-  DEV: ['LET X=1', 'IF X>0', '> RUN', 'TEST 2'],
-  QA: ['> RUN', 'TEST 1', 'PASS 2', 'NEXT'],
-  DESIGN: ['<DIV>', 'WIDTH=5', 'ART 2', '> VIEW'],
-  RESEARCH: ['READ 1', 'FIND 2', 'CITE 3', '> NOTE'],
-  CODEX: ['> PLAN', 'NEXT 1', 'READ 2', '> SEND'],
-  STAFF: ['> OPEN', 'WRITE 1', 'EDIT 2', '> SAVE'],
-};
-
 function rect(ctx, x, y, w, h, color) {
   ctx.fillStyle = color;
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
@@ -349,73 +333,19 @@ function wood(ctx, x, y, width, depth = 22, color = '#b4785b') {
   rect(ctx, x + 4, y + depth - 5, width - 8, 1, '#c18167');
 }
 
-// Desk animation has its own continuous clock, independent of card playback.
-function deskStroke(actor, clock) {
-  const seed = Number.isInteger(actor.person.avatar) ? actor.person.avatar : avatarSeed(actor.id);
-  const speed = workSpeed(actor.id === 'codex' ? codexPace : actor.person.pace);
-  return Math.floor((clock * speed * 500 + seed % 2000) / typingHabits(seed).key);
-}
-
 function seatedTyping(actor, layout) {
   return atOwnDesk(actor, layout) && actor.direction === 'north' &&
     (actor.id === 'codex' ? actor.person.working : ['working', 'revising'].includes(actor.person.status));
 }
 
-// Cache the visible steps for each monitor width. Even a one-character
-// display advances every keystroke, with no delay for spaces or short lines.
-const terminalFrames = new Map();
-function terminalGlyphs(ctx, x, y, width, time, { role, count: tick }) {
-  const key = role + ':' + width;
-  let frames = terminalFrames.get(key);
-  if (!frames) {
-    const count = Math.floor((width - 1) / 4);
-    frames = (typing[role] ?? typing.STAFF).flatMap(line => {
-      const text = line.replaceAll(' ', '').slice(0, count);
-      return Array.from(text, (_, i) => text.slice(0, i + 1));
-    });
-    // The last and first commands can share the same leading glyph.
-    frames = frames.filter((frame, i) => frame !== frames[i - 1]);
-    if (frames.length > 1 && frames[0] === frames.at(-1)) frames.pop();
-    terminalFrames.set(key, frames);
-  }
-  const line = frames[tick % frames.length];
-  const length = line.length;
-  for (let char = 0; char < length; char++) {
-    const bitmap = glyphs[line[char]];
-    if (!bitmap) continue;
-    for (let row = 0; row < 5; row++) for (let col = 0; col < 3; col++) {
-      if (Number(bitmap[row]) & (4 >> col)) {
-        rect(ctx, x + char * 4 + col, y + row, 1, 1, char === 0 ? '#ffd59b' : '#c9f4d5');
-      }
-    }
-  }
-  if (Math.floor(time * 3) % 2) {
-    rect(ctx, x + length * 4, y, 1, 5, '#fff3ba');
-  }
-}
-
-function monitor(ctx, x, y, accent, screen, size = 23, clock = 0, busy = '') {
+function monitor(ctx, x, y, size, actor, clock, active, secondary = false) {
   rect(ctx, x + size / 2 - 2, y + 13, 4, 3, '#55424f');
   rect(ctx, x + size / 2 - 4, y + 15, 8, 2, '#483844');
   edge(ctx, x, y, size, 15, '#756073', '#332732');
-  rect(ctx, x + 2, y + 2, size - 4, 9, screen ? '#3d4c55' : '#544652');
-  if (screen) {
-    if (busy) {
-      rect(ctx, x + 2, y + 2, size - 4, 9, '#263742');
-      rect(ctx, x + 3, y + 9, size - 6, 1, '#5c7e77');
-      terminalGlyphs(ctx, x + 3, y + 3, size - 6, clock, busy);
-    } else if (screen === 'html') {
-      rect(ctx, x + 3, y + 3, size - 6, 2, '#f9d1a5');
-      rect(ctx, x + 4, y + 6, size / 2 - 3, 4, accent);
-      rect(ctx, x + size / 2 + 1, y + 6, size / 2 - 5, 2, '#c78d96');
-      rect(ctx, x + size / 2 + 1, y + 9, size / 2 - 7, 1, '#e6ddb5');
-    } else {
-      for (let row = 0; row < 3; row++) {
-        rect(ctx, x + 4 + row % 2, y + 4 + row * 2, (size - 9 - row * 3), row === 1 ? '#d5a77c' : accent);
-      }
-
-    }
-    rect(ctx, x + size - 4, y + 12, 2, 1, '#bce1a6');
+  rect(ctx, x + 2, y + 2, size - 4, 9, '#544652');
+  if (actor?.person.preview) {
+    paintMonitor(ctx, actor, x + 2, y + 2, size - 4, clock, active, secondary);
+    rect(ctx, x + size - 4, y + 12, 2, 1, active ? '#bce1a6' : '#ba9280');
   } else rect(ctx, x + 4, y + 4, size - 9, 1, '#7c6577');
 }
 
@@ -447,13 +377,9 @@ function desk(ctx, layout, slot, actor, clock) {
   edge(ctx, x + 12, y + 14, 19, 5, '#ede0c0', '#604e5c');
   for (let i = 14; i < 28; i += 3) rect(ctx, x + i, y + 16, 1, 1, '#9e7d77');
   rect(ctx, x + 33, y + 14, 4, 4, '#594856');
-  const preview = actor?.person.preview?.kind;
-  const working = ['working', 'revising'].includes(actor?.person.status);
-  const screen = preview ?? (working ? 'code' : null);
-  const inkTone = actor?.person.preview?.ink ?? accent;
-  const keys = seatedTyping(actor, layout) && { role: mark, count: deskStroke(actor, clock) };
-  monitor(ctx, x + 9, y - 2, inkTone, screen, 26, clock, keys);
-  if (layout.compact || slot % 3 === 0) monitor(ctx, x + 36, y + 1, inkTone, screen, 14, clock, keys);
+  const active = seatedTyping(actor, layout);
+  monitor(ctx, x + 9, y - 2, 26, actor, clock, active);
+  if (layout.compact || slot % 3 === 0) monitor(ctx, x + 36, y + 1, 14, actor, clock, active, true);
   if (mark) officeProp(ctx, x + width - 10, y - 3, mark);
   rect(ctx, x + 3, y + 20, width - 6, 1, '#d89d77');
   if (actor?.person.printed) sheet(ctx, x + width - 18, y + 11, actor.person.printed.kind, actor.person.printed.ink ?? accent);
@@ -595,19 +521,18 @@ function chiefDesk(ctx, layout, motion) {
   rect(ctx, x + 29, y + 12, 55, 6, '#754e6f');
   edge(ctx, x + 40, y + 13, 25, 5, '#f4e3bf', '#594657');
   for (let i = 43; i <= 61; i += 3) rect(ctx, x + i, y + 15, 1, 1, '#947a73');
-  const active = motion.lead.person.working;
+  const active = seatedTyping(motion.lead, layout);
   const clock = motion.reduced ? .24 : motion.clock;
-  const keys = seatedTyping(motion.lead, layout) && { role: 'CODEX', count: deskStroke(motion.lead, clock) };
-  monitor(ctx, x + 37, y - 7, '#8ac6c0', active ? 'terminal' : null, 33, clock, keys);
+  monitor(ctx, x + 37, y - 7, 33, motion.lead, clock, active);
   const board = motion.lead.person.checklist;
-  monitor(ctx, x + 69, y - 2, '#e1a584', null, 21);
+  monitor(ctx, x + 69, y - 2, 21);
   if (board) {
     const colors = { done: '#b3dfab', review: '#ffcb75', active: '#c4e6f4', attention: '#ff9e86', queued: '#b5a0b5' };
     rect(ctx, x + 71, y, 17, 9, '#303442');
-    [board, ...board.tasks].slice(0, 4).forEach(({ state }, i) => {
+    [board, ...board.tasks].slice(0, 4).forEach(({ state, title }, i) => {
       const row = y + 1 + i * 2;
       rect(ctx, x + 72, row, 2, 1, colors[state]);
-      rect(ctx, x + 75, row, 12 - i, 1, i ? '#c1a8af' : '#ffe0ad');
+      rect(ctx, x + 75, row, Math.max(2, Math.min(12, Math.ceil((title?.length || 0) / 2))), 1, i ? '#c1a8af' : '#ffe0ad');
     });
   }
   if (motion.checkIn) {
@@ -1450,6 +1375,38 @@ function drawServerRack(ctx, motion) {
   }
 }
 
+// Two little paper cones at the rack, keeping the checkmark and USB visible.
+// Particle positions come from elapsed time so a repaint or resize is harmless.
+function releasePoppers(ctx, layout, age) {
+  const { x, y, w, h } = rackFrame(layout);
+  const colors = ['#ffda70', '#eb6855', '#55b6a2', '#a580ca', '#fff2ca'];
+  for (const side of [-1, 1]) {
+    const cx = side < 0 ? x - 5 : x + w + 5;
+    const cy = y + h - 12;
+    const time = age - (side > 0 ? .12 : 0);
+    if (time < 0) continue;
+    if (time < 1.15) {
+      shape(ctx, [[cx,cy+6],[cx-side*2,cy-5],[cx+side*9,cy-1]], ink);
+      shape(ctx, [[cx,cy+4],[cx-side,cy-4],[cx+side*7,cy-1]], side > 0 ? '#8263a3' : '#bd4c49');
+      rect(ctx, cx + side - 1, cy, 4, 2, '#ffdc69');
+    }
+    for (let i = 0; i < 17; i++) {
+      const t = time - i % 4 * .06;
+      if (t <= 0 || t > 1.15 + i % 5 * .12) continue;
+      const dx = 4 + t * (8 + i * 19 % 34) + 2 * Math.sin(i + t * 9);
+      const dy = -3 - t * (50 + i * 13 % 47) + 62 * t * t;
+      const twist = (i + Math.floor(t * 9)) % 3;
+      if (i % 6 === 0 && t < .85) {
+        rect(ctx, cx + side * dx - 2, cy + dy, 7, 2, '#fff0b0');
+        rect(ctx, cx + side * dx, cy + dy - 2, 2, 7, '#fff0b0');
+        rect(ctx, cx + side * dx, cy + dy, 2, 2, '#ed872e');
+      } else {
+        rect(ctx, cx + side * dx, cy + dy, twist === 0 ? 2 : 4, twist === 2 ? 2 : 3, colors[i % 5]);
+      }
+    }
+  }
+}
+
 function drawDeploymentUSB(ctx, motion, actor) {
   const d = motion.deployment;
   if (!d || !motion.layout.rack || actor.id !== d.employeeId) return;
@@ -1863,7 +1820,7 @@ function drawDeskGesture(ctx, habit, age, x, y, coat, face) {
   }
 }
 
-function pixelPerson(ctx, actor, clock, coffee = false, animateCoffee = false, layout = null, gesture = null) {
+function pixelPerson(ctx, actor, clock, coffee = false, animateCoffee = false, layout = null, gesture = null, cheer = null) {
   const px = Math.round(actor.x * tile + 8), py = Math.round(actor.y * tile + 8);
   const seed = Number.isInteger(actor.person.avatar) ? actor.person.avatar : avatarSeed(actor.id);
   const chief = actor.id === 'codex';
@@ -1906,7 +1863,22 @@ function pixelPerson(ctx, actor, clock, coffee = false, animateCoffee = false, l
   }
   edge(ctx, px - (side ? 5 : 6), y - 4, side ? 11 : 13, 11, coat, '#604454');
   rect(ctx, px - 3, y + 3, 6, 2, chief ? '#bd9091' : '#2c2d383d');
-  if (typing) {
+  const cheerTime = cheer === null ? -1 : cheer - (seed % 7) * .065;
+  if (cheerTime >= 0 && cheerTime < 1.35 && !coffee && atOwnDesk(actor, layout)) {
+    // A quick double fist pump in place, without changing anyone's route.
+    const lift = Math.abs(Math.sin(cheerTime * Math.PI * 2 / 1.35));
+    for (const side of [-1, 1]) {
+      const hand = y - Math.round(6 + 8 * lift);
+      const x = px + side * 8 - 1;
+      rect(ctx, x - 1, hand - 1, 5, y - hand + 3, ink);
+      rect(ctx, x, hand + 3, 3, y - hand - 1, coat);
+      rect(ctx, x, hand, 3, 3, face);
+      if (lift > .7) {
+        rect(ctx, x + side * 4, hand - 4, 1, 3, '#fff3b0');
+        rect(ctx, x + side * 6, hand + 1, 2, 1, '#fff3b0');
+      }
+    }
+  } else if (typing) {
     const level = chief ? codexPace : actor.person.pace;
     const reach = typingReach(clock, level, seed);
     for (const side of [-1, 1]) {
@@ -2240,12 +2212,16 @@ export class OfficeArt {
       actor.person.status === 'idle' && motion.hasCoffeeBoost(actor));
     const showMotion = visible && !motion.reduced;
     this.drawCoffeeWake(showMotion ? boosted : null, clock);
-    const gesture = deskGesture(this, motion, showMotion);
+    const age = showMotion && motion.celebration ? (motion.time - motion.celebration.at) / 1000 : null;
+    const cheer = age !== null && age < 2.2 ? age : null;
+    if (cheer !== null) releasePoppers(ctx, layout, cheer);
+    const gesture = deskGesture(this, motion, showMotion && cheer === null);
     const ordered = [...actors.filter(actor => actor.action !== 'arrival-queued'), motion.lead].sort((a, b) => a.y - b.y);
     const labels = ordered.map(actor => {
       // Free the visitor’s hand for the shaker or the cat, even during a coffee boost.
       const holdingCup = actor === boosted && actor !== visitor;
-      return [actor, pixelPerson(ctx, actor, clock, holdingCup, showMotion && holdingCup, layout, gesture)];
+      return [actor, pixelPerson(ctx, actor, clock, holdingCup, showMotion && holdingCup, layout, gesture,
+        motion.visit?.id === actor.id || motion.reviewVisit?.employeeId === actor.id ? null : cheer)];
     });
     const cat = motion.cat;
     const catX = Math.round((cat.x + .5) * tile);
@@ -2264,9 +2240,17 @@ export class OfficeArt {
     const regular = motion.speech.show(motion.time, new Set(ordered.map(actor => actor.id)), visible, seated);
     const payLine = visible && motion.paySpeech;
     const deskLine = payLine || (visible && motion.briefingSpeech);
-    const speakers = deskLine ? new Map([[deskLine.id, { localLine: deskLine.line, pay: motion.visit?.pay }]]) : regular;
+    // Keep operational dialogue and review verdicts ahead of the celebration.
+    const praise = showMotion && motion.celebration?.praiseAt != null && !deskLine && !motion.verdictPending &&
+      ![...regular.values()].some(event => isVerdict(event.cue) || event.cue === 'review');
+    const releasedBy = praise && motion.actors.get(motion.celebration.employeeId)?.person.name;
+    const speakers = deskLine ? new Map([[deskLine.id, { localLine: deskLine.line, pay: motion.visit?.pay }]]) :
+      releasedBy ? new Map([['codex', { localLine: 'Great release, ' + compactLabel(releasedBy, 13) + '!' }]]) : regular;
     const quip = motion.coffeeSpeech;
-    const activeLine = quip ?? motion.breakSpeech ?? (speakers.size ? null : petAside(encounter, visitor));
+    const teammate = releasedBy && cheer !== null && cheer > .25 &&
+      actors.find(actor => !actor.leaving && !actor.person.handoff && atOwnDesk(actor, layout));
+    const activeLine = teammate ? { id: teammate.id, line: 'Woohoo!' } :
+      quip ?? motion.breakSpeech ?? (speakers.size ? null : petAside(encounter, visitor));
     const chat = !deskLine && !motion.checkInLine && visible && activeLine && speakers.size < 2 && !speakers.has(activeLine.id) &&
       ![...speakers.values()].some(event => isVerdict(event.cue) || event.cue === 'review') ? activeLine : null;
     glass(ctx, layout, motion.glass);
@@ -2323,7 +2307,7 @@ export class OfficeArt {
     if (chat) {
       const label = labels.find(([actor]) => actor.id === chat.id);
       if (label) bubbles.push([...label, {
-        localLine: chat.line, coffeeLine: Boolean(quip),
+        localLine: chat.line, coffeeLine: !teammate && Boolean(quip),
         side: layout.compact && label[0].action === 'break-seated' && label[0].direction === 'east',
       }]);
     }

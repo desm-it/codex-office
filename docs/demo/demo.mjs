@@ -24,7 +24,7 @@ const initialTokens = [3840, 2620, 1720, 1940, 4130, 1180, 2240, 1360];
 // Start with an assignment deck and a design handoff. The work sequence
 // begins once the team has time to walk back from the conference room.
 export const kickoffDuration = 32_000;
-export const cycle = kickoffDuration + 84_000;
+export const cycle = kickoffDuration + 136_000;
 const warning = {
   level: 'warning',
   reason: 'The last train alert is missing a platform.',
@@ -177,7 +177,16 @@ export function example(elapsed, now = Date.now()) {
   if (t >= 76_000) grade(remy, 76_000, 'adequate', 1, 'Does the job.');
   if (t >= 80_000) detail = 'Trip ready to preview';
 
-  kit.preview = { kind: 'terminal', mode: 'read', title: t < 4000 ? 'routes.test.js' : 'last-train.test.js', content: kit.detail };
+  // The keyboard suite fails once, then succeeds on rerun. Kit still
+  // needs a separate desk review before the later trip to the rack.
+  const failure = scene >= 20_800 && scene < 25_600;
+  const running = (scene >= 25_600 && scene < kickoffDuration) || (t >= 4000 && t < 6400);
+  if (failure) kit.detail = '✓ Tab moves to next stop\n✓ Reverse direction\n✗ Focus returns to search\n✓ Esc closes the map\n\nℹ tests 4\nℹ pass 3\nℹ fail 1';
+  if (running) kit.detail = t < 4000 ? 'Checking keyboard focus' : 'Checking the last departure';
+  const total = t < 4000 ? 4 : 3;
+  const qa = running ? { status: 'running' } : { status: failure ? 'failed' : 'passed',
+    total, passed: total - Number(failure), failed: Number(failure), skipped: 0 };
+  kit.preview = { kind: 'terminal', mode: 'read', title: t < 4000 ? 'routes.test.js' : 'last-train.test.js', content: kit.detail, qa };
   bo.preview = { kind: 'terminal', mode: 'read', title: 'departures.csv', content: bo.detail };
   zoe.preview = { kind: 'text', mode: 'read', title: 'mobile-audit.md', content: zoe.detail };
   remy.preview = { kind: 'text', mode: 'write', title: 'alerts.md', content: remy.detail,
@@ -207,7 +216,7 @@ export function example(elapsed, now = Date.now()) {
     kind: 'text', mode: 'write', title: 'Journey brief',
     content: 'River Line\n\nShow the next departure and platform.\nMake every stop reachable by keyboard.\nFlag the last train of the night.',
   } : t < 18_400 ? {
-    kind: 'terminal', mode: 'read', title: 'Keyboard checks', content: kit.detail,
+    kind: 'terminal', mode: 'read', title: 'Last departure checks', content: kit.detail, qa,
   } : t >= 25_600 && t < 41_600 ? {
     kind: 'code', mode: 'read', title: juno.preview.title, content: juno.preview.content,
   } : {
@@ -225,9 +234,35 @@ export function example(elapsed, now = Date.now()) {
       id: turnId + '-note', at: start, source: 'message', kind: 'report', fromId: theo.id, toId: juno.id,
     });
   }
+  const meetings = [];
+  if (t >= 82_400) {
+    meetings.push({
+      id: turnId + '-transfer', turnId, at: start + 82_400, kind: 'brainstorm',
+      title: 'How do we show a tight connection?', attendees: [pip.id, aya.id, zoe.id],
+      lines: [
+        { actorId: pip.id, text: 'It takes four minutes to change platforms.' },
+        { actorId: aya.id, text: 'A gold arrow could mark the faster route.' },
+        { actorId: zoe.id, text: 'Add the walk time so color is optional.' },
+      ],
+      decision: 'Pair the arrow with a four-minute walk label.',
+    });
+    detail = 'Comparing transfer options';
+  }
+  if (t >= 108_000) {
+    meetings.push({
+      id: turnId + '-review', turnId, at: start + 108_000, kind: 'general',
+      title: 'Last train readiness', attendees: [remy.id, kit.id],
+      lines: [
+        { actorId: remy.id, text: 'The alert now names platform 3.' },
+        { actorId: kit.id, text: 'All three departure checks passed.' },
+      ],
+      decision: 'Use the revised last train alert.',
+    });
+    detail = 'Reviewing the last train alert';
+  }
   return {
     session: 'demo', project: 'River Line', task: 'Plan a train journey', active: !checkIn,
-    turnId, handoffs,
+    turnId, assignments: participants, handoffs, meetings,
     kickoff: scene < kickoffDuration ? { id: turnId, at: start - kickoffDuration, participants } : null,
     tokens: 25_430 + agents.reduce((sum, p, i) => sum + p.tokens - initialTokens[i], 0),
     usage: { usedPercent: 36 + Math.floor(t / 16_000), windowDurationMins: 300,

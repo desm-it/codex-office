@@ -4,3 +4,5 @@ description: Open Codex Office beside this local project chat to follow its nati
 ---
 
 Read [the Office workflow](../../SKILL.md) and follow it. The launcher's absolute path is two directories above this skill, next to the workflow file.
+
+Open or resume the viewer. If the user also requested project work, follow the workflow's native staffing and review steps.

@@ -104,6 +104,10 @@ class Thread {
       if (p.thread_id !== this.id || p.type !== 'thread_settings_applied') return;
       this.awaitOwn = false;
     }
+    // A delayed completion from a previous assignment must not print or
+    // clear the current one. Older records may omit one or both turn IDs.
+    if (type === 'event_msg' && this.turn?.id && p.turn_id && p.turn_id !== this.turn.id &&
+        ['task_complete', 'task_failed', 'turn_aborted', 'error'].includes(p.type)) return;
     // Apply the same thread, workspace and inherited-history checks to every
     // screen. A malformed tool record must not interrupt the office feed.
     try { this.screen.observe(type, p, this.ordinal); } catch { /* Unsupported tool data. */ }
@@ -141,8 +145,8 @@ class Thread {
         // A follow-up and a simple message both appear as "interacted" on
         // the parent. Only the child's own start proves a new assignment.
         const attribution = p.turn_attribution;
-        this.turn.parents = [attribution?.parent_turn_id, attribution?.root_turn_id, p.root_turn_id]
-          .filter(id => id != null);
+        this.turn.roots = [attribution?.root_turn_id, p.root_turn_id].filter(id => id != null);
+        this.turn.parents = [attribution?.parent_turn_id, ...this.turn.roots].filter(id => id != null);
         this.starts.push(this.turn);
         if (this.starts.length > 32) this.starts.shift();
       }
@@ -242,20 +246,31 @@ class Thread {
 // work in this parent turn. Older rollouts lack explicit parent turn IDs.
 // In that case the timestamp must advance, unless the child was just hired.
 function collaboration(root, visible) {
-  const result = { kickoff: null, handoffs: [] };
-  if (root.state.status !== 'working' || !Number.isFinite(root.turn?.at)) return result;
+  const result = { assignments: [], kickoff: null, handoffs: [] };
+  if (!Number.isFinite(root.turn?.at)) return result;
   const team = new Map();
   for (const { thread } of visible) {
-    if (thread.parent !== root.id) continue;
+    // A nested worker has a different immediate parent. Only explicit root
+    // attribution can put its task on the board, never in the direct kickoff.
+    if (thread.parent !== root.id) {
+      const start = thread.turn;
+      if (root.turn.id && start?.at >= root.turn.at && start.roots.length &&
+          start.roots.every(id => id === root.turn.id)) result.assignments.push(thread.state.id);
+      continue;
+    }
     const hired = root.children.get(thread.id)?.registered === root.turn;
     const current = thread.starts.filter(start => {
       if (!Number.isFinite(start.at) || start.at < root.turn.at) return false;
       if (start.parents.length && root.turn.id) return start.parents.every(id => id === root.turn.id);
       return hired || start.at > root.turn.at;
     });
-    if (current.length) team.set(thread.id, { thread, current, at: current[0].at });
+    if (!current.includes(thread.turn)) continue;
+    result.assignments.push(thread.state.id);
+    team.set(thread.id, { thread, current, at: current[0].at });
   }
-  if (team.size < 2) return result;
+  // The checklist survives completion and includes solo or late starts.
+  // Only live teamwork needs a meeting or handoff animation.
+  if (root.state.status !== 'working' || team.size < 2) return result;
   const ordered = [...team.values()].sort((a, b) => a.at - b.at);
   // Native starts are staggered. A later assignment on a long-running prompt
   // can still exchange work, but shouldn't call the opening meeting again.

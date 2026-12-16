@@ -89,7 +89,9 @@ function updateDesk() {
   $('detail-identity').replaceChildren(headshot(person), info);
   const display = lead ? meetingSlide(game.motion) ?? current.preview : person.preview;
   expanded.slideIndex = game.motion.meetingLine?.index ?? null;
-  const title = display?.slide ? 'Team brainstorm' : lead ? current.checklist.title : person.task;
+  const title = display?.slide
+    ? (game.motion.meeting.kind === 'general' ? 'Team meeting' : 'Team brainstorm')
+    : lead ? current.checklist.title : person.task;
   const label = display?.slide?.index === 0 ? '' : display?.title || '';
   $('detail-assignment').replaceChildren(element('h3', title), element('p', label));
   expanded.surface.hidden = !display;

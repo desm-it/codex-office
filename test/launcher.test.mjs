@@ -208,3 +208,35 @@ test('only an explicit local report for an approved completed turn queues one US
     rmSync(home, {recursive:true,force:true});
   }
 });
+
+test('roster only reports visible staffing data and grades from this conversation', async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'office-roster-')));
+  const office = chat(home, 'Team', 'maya', [
+    { type:'agent_message', phase:'commentary', message:'PRIVATE_ACTIVITY' },
+    { type:'task_complete' },
+  ], 'sam');
+  const other = chat(home, 'Other', 'maya');
+  try {
+    await office('open');
+    await other('open');
+    await office('brief', 'Design', 'Maya|Designer|Draw a station');
+    await office('review', 'Maya', 'changes', 'PRIVATE_REASON', 'PRIVATE_NEXT');
+    const data = await office('roster');
+    assert.doesNotMatch(data, /PRIVATE|127\.0\.0\.1|threadId|preview|admin/);
+    const [maya, sam] = JSON.parse(data);
+    assert.deepEqual(maya, { name:'Maya', role:'Designer', tier:null, status:'complete',
+      task:'Draw a station', assigned:true, points:0, reviews:1, grade:'changes', needsFollowUp:true });
+    assert.equal(sam.status, 'working');
+    assert.equal(sam.task, null);
+    assert.equal(sam.reviews, 0);
+    const elsewhere = JSON.parse(await other('roster'));
+    assert.equal(elsewhere.length, 1);
+    assert.equal(elsewhere[0].grade, null);
+    assert.equal(elsewhere[0].needsFollowUp, false);
+    assert.equal(elsewhere[0].task, null);
+    assert.equal(await office('roster'), data);
+  } finally {
+    await Promise.allSettled([office('stop'), other('stop')]);
+    rmSync(home, {recursive:true, force:true});
+  }
+});

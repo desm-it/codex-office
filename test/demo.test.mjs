@@ -94,6 +94,19 @@ test('demo keeps a stable opening, distinct faces, a usage window and an inspect
   assert.ok(fixed.peerAverage > fixed.usefulness / fixed.reviewCount);
 });
 
+test('the demo distinguishes a failed check, a live rerun, passing and actual approval', () => {
+  const feed = new FloorFeed();
+  for (const [ms, outcome, mark] of [[22_400, 'failed', 'active'], [28_800, 'running', 'active'],
+    [32_000, 'passed', 'active'], [40_000, 'passed', 'review'], [46_400, 'passed', 'done']]) {
+    const snapshot = feed.read(scene(ms), origin + ms);
+    const qa = snapshot.employees.find(p => p.name === 'Kit').preview.qa;
+    assert.equal(qa.status, outcome);
+    if (outcome === 'failed') assert.equal(qa.failed, 1);
+    assert.equal(snapshot.checklist.tasks.find(row => row.title.startsWith('Kit ·')).state, mark);
+    assert.ok(!snapshot.checklist.tasks.some(row => row.title.startsWith('Bo ·')));
+  }
+});
+
 for (const compact of [false, true]) {
   test((compact ? 'compact' : 'wide') + ' demo repeats desk visits, printer trips, feedback and check-ins', () => {
     const feed = new FloorFeed();
@@ -102,6 +115,7 @@ for (const compact of [false, true]) {
     for (let base = 0; base < 2 * cycle; base += cycle) {
       const printed = [], reviews = [], dialogue = new Set(), briefs = new Set(), usb = new Set();
       const slides = new Set(), handoff = new Set(), envelope = new Set();
+      const discussions = new Map(), celebrations = new Set();
       let previousCue, previousPrint;
       for (let t = base; t < base + cycle; t += 25) {
         const now = origin + t;
@@ -110,7 +124,14 @@ for (const compact of [false, true]) {
           motion.sync(snapshot, snapshot.employees);
         }
         motion.tick(.025, now);
-        if (motion.meetingLine) {
+        if (motion.celebration) celebrations.add(motion.celebration.at);
+        if (motion.meetingLine && motion.meeting.turnId) {
+          const { kind, attendees } = motion.meeting;
+          if (!discussions.has(kind)) discussions.set(kind, new Set());
+          discussions.get(kind).add(motion.meetingLine.text);
+          assert.deepEqual(attendees, kind === 'brainstorm'
+            ? ['rail-Pip', 'rail-Aya', 'rail-Zoe'] : ['rail-Remy', 'rail-Kit']);
+        } else if (motion.meetingLine) {
           assert.equal(motion.meeting.attendees.length, 7);
           assert.ok(!motion.meeting.attendees.includes('rail-Bo'));
           slides.add(motion.meetingLine.index);
@@ -153,6 +174,11 @@ for (const compact of [false, true]) {
         }
       }
       assert.deepEqual([...slides], [0,1,2,3,4]);
+      assert.equal(discussions.get('brainstorm')?.size, 5);
+      assert.ok(discussions.get('brainstorm').has('Pair the arrow with a four-minute walk label.'));
+      assert.equal(discussions.get('general')?.size, 4);
+      assert.ok(discussions.get('general').has('Use the revised last train alert.'));
+      assert.equal(celebrations.size, 1);
       assert.deepEqual([...handoff], ['collect','carry','pass','return']);
       assert.deepEqual([...envelope], ['collect','carry','pass','return']);
       assert.ok(briefs.has('Pin platform numbers'));

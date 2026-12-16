@@ -21,6 +21,43 @@ const file = join(runtime, key + '.json');
 const types = { '.html':'text/html', '.css':'text/css', '.svg':'image/svg+xml', '.mjs':'text/javascript' };
 const [action = 'open', ...args] = process.argv.slice(2);
 
+// Only the coordinator may supply slide text. An interaction event proves
+// delivery of a message, never its contents or a decision by the team.
+function publicLine(value) {
+  if (typeof value !== 'string' || /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069|]/.test(value)) return '';
+  const line = value.trim().replace(/\s+/g, ' ');
+  if (line.length > 62 || /(?:\w+:\/\/|(?:^|\s)(?:~?\/|[a-z]:\\)|\b(?:sk-|gh[pousr]_|github_pat_|Bearer\s+)|\b(?:password|token|key|secret)\s*[:=]|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})/i.test(line)) return '';
+  return line;
+}
+
+function discussion(state, kind, [subject, outcome, ...summaries]) {
+  const title = publicLine(subject), decision = publicLine(outcome);
+  if (!['brainstorm', 'general'].includes(kind) || !title || !decision ||
+      summaries.length < 2 || summaries.length > 12) return;
+  const attendees = new Set(), lines = [];
+  for (const summary of summaries) {
+    if (typeof summary !== 'string') return;
+    const split = summary.indexOf('|');
+    const speaker = summary.slice(0, split).trim();
+    const text = publicLine(summary.slice(split + 1));
+    if (split < 1 || !speaker || !text) return;
+    let actorId = 'codex';
+    if (speaker.toLowerCase() !== 'codex') {
+      const matches = state.agents.filter(a => a.id === speaker || a.name.toLowerCase() === speaker.toLowerCase());
+      const [person] = matches;
+      if (matches.length !== 1 || !state.assignments.includes(person.id) ||
+          !person.turnId || !['working','complete'].includes(person.status)) return;
+      actorId = person.id;
+      attendees.add(actorId);
+    }
+    lines.push({actorId, text});
+  }
+  if (attendees.size < 2) return;
+  const deck = {turnId:state.turnId, kind, title, attendees:[...attendees], lines, decision};
+  const id = createHash('sha256').update(JSON.stringify(deck)).digest('hex').slice(0,32);
+  return {id, at:Date.now(), ...deck};
+}
+
 async function serve() {
   const feed = new OfficeFeed({ sessions, threadId, cwd });
   const reviews = new OfficeReviews({directory:join(homedir(), '.codex-office', 'reviews'), key});
@@ -32,6 +69,7 @@ async function serve() {
   // Coordinator-relayed work isn't a direct child-to-child message. Keep
   // explicit receipts in memory and bind both ends to their actual turns.
   const handoffs = new Map();
+  const meetings = new Map();
   // A receipt for an already completed deployment. This viewer has no
   // credentials, deploy command, or access to a deployment service.
   let deployment = null;
@@ -62,7 +100,11 @@ async function serve() {
           !agents.some(a => a.id === event.fromId && a.turnId === event.fromTurnId && a.status !== 'failed') ||
           !agents.some(a => a.id === event.toId && a.turnId === event.toTurnId && a.status !== 'failed')) handoffs.delete(id);
     }
-    return {...state, task:brief || state.task, agents, deployment, kickoff,
+    for (const [id, event] of meetings) {
+      if (event.turnId !== state.turnId || Date.now() - event.at >= 120_000 ||
+          !event.attendees.every(guest => state.assignments.includes(guest))) meetings.delete(id);
+    }
+    return {...state, task:brief || state.task, agents, deployment, kickoff, meetings:[...meetings.values()],
       handoffs: [...(state.handoffs ?? []), ...handoffs.values()]};
   }
   const files = new Map();
@@ -86,7 +128,7 @@ async function serve() {
       const name = req.url.slice(base.length).split('?')[0] || 'index.html';
       if (req.method === 'POST' && !req.headers.origin && req.headers.authorization === 'Bearer ' + admin) {
         if (name === 'stop') { send(200,'Stopped'); return stop(); }
-        if (name === 'brief' || name === 'review' || name === 'deployed' || name === 'handoff') {
+        if (['brief','review','meeting','deployed','handoff'].includes(name)) {
           let body = '';
           req.setEncoding('utf8');
           for await (const chunk of req) {
@@ -94,6 +136,16 @@ async function serve() {
             if (body.length > 5000) return send(400, 'Request too large');
           }
           const [main,...rows] = JSON.parse(body);
+          if (name === 'meeting') {
+            const state = await labeledState();
+            if (!state.active || !state.turnId) return send(400, 'A meeting needs an active prompt.');
+            const deck = discussion(state, main, rows);
+            if (!deck) return send(400, 'Use meeting brainstorm|general "Topic" "Decision" "Name|Summary" "Name|Summary". Choose at least two distinct agents assigned to this prompt. Keep each public caption to 62 characters.');
+            if (meetings.has(deck.id)) return send(200, 'Meeting already recorded.');
+            if (meetings.size >= 8) return send(400, 'The meeting queue is full.');
+            meetings.set(deck.id, deck);
+            return send(200, 'Recorded the discussion for the office.');
+          }
           if (name === 'handoff') {
             const [to, kind, description] = rows;
             const label = typeof description === 'string' ? description.trim() : '';
@@ -211,6 +263,20 @@ async function serve() {
   process.disconnect?.();
 }
 
+// Reuse the verified read-only health check. Never print the viewer URL,
+// command arguments, review notes, raw activity, or a worker's screen.
+function roster(state) {
+  return state.agents.map(agent => ({
+    name:agent.name, role:agent.role, tier:agent.tier ?? null, status:agent.status,
+    task:agent.assignmentId ? agent.task : null,
+    assigned:state.assignments?.includes(agent.id) ?? null,
+    points:state.reviewError ? null : agent.usefulness,
+    reviews:state.reviewError ? null : agent.reviewCount,
+    grade:agent.turnId && agent.lastVerdict?.turnId === agent.turnId ? agent.lastVerdict.verdict : null,
+    needsFollowUp:state.reviewError ? null : Boolean(agent.warning && !agent.warning.corrected),
+  }));
+}
+
 async function current() {
   let info;
   try { info = JSON.parse(await readFile(file)); }
@@ -221,7 +287,7 @@ async function current() {
     if (!r.ok) throw Error('The saved office is unavailable. Reopen after the conversation is available.');
     const state = await r.json();
     if (state.session !== createHash('sha256').update(threadId).digest('hex').slice(0,20)) throw Error('Wrong office.');
-    return info;
+    return { ...info, state };
   } catch (e) {
     if (e.cause?.code === 'ECONNREFUSED') return null;
     throw e;
@@ -257,10 +323,11 @@ async function launch() {
 async function main() {
   if (!validId(threadId)) throw Error('Open this skill from a local Codex chat with a project folder.');
   if (action === 'serve') return serve();
-  if (!['open','stop','brief','handoff','review','deployed','status'].includes(action)) throw Error('Use open, status, brief, handoff, review, deployed or stop.');
+  if (!['open','stop','brief','meeting','handoff','review','deployed','status','roster'].includes(action)) throw Error('Use open, status, roster, brief, meeting, handoff, review, deployed or stop.');
   await mkdir(runtime, {recursive:true, mode:0o700});
   const info = action === 'open' ? await launch() : await current();
   if (!info) throw Error('This chat has no open office.');
+  if (action === 'roster') return console.log(JSON.stringify(roster(info.state)));
   if (action === 'open' || action === 'status') return console.log(info.url);
   const r = await fetch(info.url+action, {method:'POST',headers:{Authorization:'Bearer '+info.admin},
     body:JSON.stringify(args), redirect:'error',signal:AbortSignal.timeout(3000)});

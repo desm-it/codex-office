@@ -204,3 +204,48 @@ test('legacy completed collaboration sends stay between verified peers and never
   assert.equal(result.handoffs[0].toId, result.agents[1].id);
   assert(!JSON.stringify(result).includes('PRIVATE'));
 });
+
+test('the checklist follows this prompt through solo work, late starts, reuse and completion', async t => {
+  const f = fixture(t);
+  const a = f.hire('Ada'), b = f.hire('Bo'), c = f.hire('Cy');
+  const initial = f.turns.get(f.root);
+  f.assigned(a);
+  f.event(a, 'task_complete');
+  f.assigned(b);
+  f.event(f.root, 'task_complete');
+  const feed = f.open();
+  const [ada, bo, cy] = (await feed.snapshot()).agents.map(agent => agent.id);
+  f.task(f.root);
+  assert.deepEqual((await feed.snapshot()).assignments, []);
+  f.item(f.root, f.activity(a, 'interacted'));
+  assert.deepEqual((await feed.snapshot()).assignments, []);
+  const at = f.assigned(b);
+  f.assigned(c, initial);
+  assert.deepEqual((await feed.snapshot()).assignments, [bo]);
+  f.assigned(a, undefined, at + 60_000);
+  f.event(f.root, 'task_complete', {}, at + 61_000);
+  for (const office of [feed, f.open()]) {
+    const snapshot = await office.snapshot();
+    assert.deepEqual(snapshot.assignments, [ada, bo]);
+    assert.ok(!snapshot.assignments.includes(cy));
+    assert.equal(snapshot.kickoff, null);
+    assert.equal(snapshot.agents.length, 3);
+  }
+  f.task(f.root, {}, at + 62_000);
+  assert.deepEqual((await feed.snapshot()).assignments, []);
+});
+
+test('only an explicitly matching root can put a nested worker on the current task board', async t => {
+  const f = fixture(t);
+  const a = f.hire('Ada'), b = f.hire('Bo', a);
+  f.assigned(a);
+  const parent_turn_id = f.turns.get(a);
+  f.task(b, { turn_attribution: { parent_turn_id } });
+  const feed = f.open();
+  const [ada, bo] = (await feed.snapshot()).agents.map(agent => agent.id);
+  assert.deepEqual((await feed.snapshot()).assignments, [ada]);
+  f.task(b, { turn_attribution: { parent_turn_id, root_turn_id: f.turns.get(f.root) } });
+  const state = await feed.snapshot();
+  assert.deepEqual(state.assignments, [ada, bo]);
+  assert.equal(state.kickoff, null);
+});

@@ -124,9 +124,43 @@ function readSpec(argv) {
 const check = /^(?:node --(?:test|check)|(?:npm|yarn|pnpm|bun) (?:run )?(?:test|check|build|lint|typecheck)|(?:npx )?(?:tsc|eslint|vitest|jest|playwright test)|(?:python3? -m )?(?:unittest|pytest)|cargo (?:test|check|build)|go (?:test|build)|make)(?: |$)/;
 const diagnostic = /^(?:[✔✓✖✗×√]\s|(?:ℹ|#) (?:tests|suites|pass|fail|skipped|duration_ms|cancelled|todo)\s+\d|(?:ok|not ok) \d+\b|(?:PASS\b|FAIL\b|Tests:|Test Suites:|Test Files|Ran \d+ tests?|test result:|error(?:\[\w+\])?:|warning:|built in |Compiled |Finished )|[\w./-]+\(\d+,\d+\): error TS\d+|=+ .*\d+ (?:failed|passed)|\d+ (?:failed|passed|passing|failing)\b)/i;
 
-function command(item) {
+const tests = /^(?:node --test|(?:npm|yarn|pnpm|bun) (?:run )?test|(?:npx )?(?:vitest|jest|playwright test)|(?:python3? -m )?(?:unittest|pytest)|cargo test|go test)(?: |$)/;
+
+// Count completed suite summaries, never checkmarks, command names or prose.
+// In particular, a successful process with no tests isn't a passing suite.
+function testResult(lines, item) {
+  const counts = {};
+  let summaries = 0, ambiguous = false;
+  for (const line of lines) {
+    const node = /^(?:ℹ|#) (tests|pass|fail|skipped|cancelled|todo)\s+(\d{1,8})$/.exec(line);
+    if (node) {
+      if (node[1] === 'tests') summaries++;
+      if (Object.hasOwn(counts, node[1])) ambiguous = true;
+      counts[node[1]] = Number(node[2]);
+      continue;
+    }
+    // Jest, Vitest and pytest each report one delimited totals line.
+    const summary = /^Tests:?\s+((?:\d{1,8} (?:passed|failed|skipped|todo)[,|\s]+)+)\(?(\d{1,8})(?: total|\))$/.exec(line)
+      || /^=*\s*((?:\d{1,8} (?:passed|failed|skipped)(?:, | ))+)in [\d.]+s(?:\s*=+)?$/.exec(line);
+    if (!summary) continue;
+    summaries++;
+    counts.pass = counts.fail = counts.skipped = counts.todo = 0;
+    for (const [, n, key] of summary[1].matchAll(/(\d+) (passed|failed|skipped|todo)/g)) {
+      counts[{passed:'pass',failed:'fail',skipped:'skipped',todo:'todo'}[key]] += Number(n);
+    }
+    counts.tests = Number(summary[2] ?? counts.pass + counts.fail + counts.skipped);
+  }
+  const { tests: total, pass: passed, fail: failed, skipped = 0 } = counts;
+  const valid = !ambiguous && summaries === 1 && total === passed + failed + skipped && !counts.cancelled && !counts.todo;
+  const failure = item.status === 'failed' || (Number.isInteger(item.exit_code) && item.exit_code !== 0) || failed > 0;
+  const success = valid && passed > 0 && item.exit_code === 0 && completed(item.status)
+    && !lines.some(line => /^(?:[✖✗×]\s|not ok |FAIL(?:ED)? )/.test(line));
+  return { status: failure ? 'failed' : success ? 'passed' : 'incomplete',
+    ...(valid && { total, passed, failed, skipped }) };
+}
+
+function command(item, started = false) {
   const exitCode = item.exit_code ?? (item.status === 'completed' ? 0 : null);
-  if (!Number.isInteger(exitCode)) return null;
   let cwd = pathOf(item.cwd);
   const steps = [[]];
   for (const word of words(item.command)) {
@@ -151,7 +185,13 @@ function command(item) {
   }
   if (argv.length) argv[0] = argv[0].split('/').pop();
   const output = string(item.aggregated_output || item.stdout);
-  if (exitCode === 0 && completed(item.status)) {
+  // A pipeline's exit code belongs to its final filter, not the test runner.
+  const source = Array.isArray(item.command) ? item.command.at(-1) : item.command;
+  const single = !mixed && !argv.some(a => ['&&',';','>','>>','<<'].includes(a));
+  const testing = single && tests.test(argv.join(' ')) && !string(source).includes('|');
+  if (started) return testing ? { kind:'terminal', content:'Running tests', qa:{status:'running'} } : null;
+  if (!testing && !Number.isInteger(exitCode)) return null;
+  if (!testing && exitCode === 0 && completed(item.status)) {
     const redirect = argv.findIndex(arg => arg === '>' || arg === '>>');
     if (['cat','printf','echo','tee'].includes(argv[0])) {
       if (redirect > 0) return edit(argv[redirect + 1], cwd);
@@ -165,7 +205,6 @@ function command(item) {
       let line = spec.line;
       let content = mixed || spec.multi ? '' : output.slice(0,12000).replace(/\r?\n$/, '');
       // Reconstructing the input file would undo a pipe's output limit.
-      const source = Array.isArray(item.command) ? item.command.at(-1) : item.command;
       if (!content.trim() && string(source).includes('|')) return null;
       if (spec.search) {
         const hit = /^(\d{1,8}):(.*)$/m.exec(content);
@@ -179,9 +218,19 @@ function command(item) {
         ...(content && { content }) };
     }
   }
-  if (mixed || !check.test(argv.join(' ')) || argv.some(a => ['&&',';','>','>>','<<'].includes(a))) return null;
-  const content = linesOf(output.slice(-32000)).map(line => line.slice(0, 500).replace(/\x1b\[[0-9;]*m/g, '').trim())
-    .filter(line => diagnostic.test(line)).slice(-20).map(line => line.slice(0, 240)).join('\n');
+  if (!single || !check.test(argv.join(' '))) return null;
+  const lines = linesOf(output.slice(-32000)).map(line => line.slice(0, 500).replace(/\x1b\[[0-9;]*m/g, '').trim());
+  const diagnostics = lines.filter(line => diagnostic.test(line) || (testing && /^(?:Tests\s+\d|FAILED )/.test(line)));
+  const rows = diagnostics.slice(-20);
+  if (testing) {
+    const failure = diagnostics.find(line => /^(?:[✖✗×]\s|not ok |FAIL(?:ED)? )/.test(line));
+    if (failure && rows[0] !== failure) {
+      if (rows.includes(failure)) rows.splice(rows.indexOf(failure), 1);
+      rows.unshift(failure);
+    }
+  }
+  const content = rows.map(line => line.slice(0, 240)).join('\n');
+  if (testing) return { kind:'terminal', content: content || 'No test summary recorded', qa:testResult(lines, item) };
   return content ? { kind:'terminal', content, exitCode } : null;
 }
 
@@ -211,6 +260,8 @@ export class WorkEvents {
     if (!p) return null;
     if (type === 'event_msg') {
       if (['task_started','task_complete','task_failed','turn_aborted'].includes(p.type)) this.pending.clear();
+      if (p.type === 'item_started' && p.item?.type === 'CommandExecution') return command(p.item, true);
+      if (p.type === 'exec_command_begin') return command(p, true);
       if (p.type === 'item_completed') return native(p.item);
       if (p.type === 'exec_command_end') return command(p);
       if (p.type === 'patch_apply_end' && p.success === true) return changes(p);

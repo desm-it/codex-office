@@ -54,8 +54,41 @@ function kickoffSlides(batch, participants, demo) {
     attendees: participants.map(p => p.id), lines };
 }
 
+// Public summaries are a separate channel from private message receipts.
+// Reject the whole deck if a contributor is no longer on this assignment.
+function discussions(state, people, now) {
+  const decks = new Map();
+  for (const event of Array.isArray(state.meetings) ? state.meetings : []) {
+    if (!fresh(event, now) || decks.has(event.id) || !validId(event.turnId) ||
+        event.turnId !== state.turnId || event.id === event.turnId ||
+        !['brainstorm', 'general'].includes(event.kind)) continue;
+    const { id, turnId, at, kind, attendees } = event;
+    if (!Array.isArray(attendees) || attendees.length < 2 || attendees.length > 8 ||
+        new Set(attendees).size !== attendees.length ||
+        !attendees.every(guest => seated(people.get(guest)) &&
+          (!Array.isArray(state.assignments) || state.assignments.includes(guest)))) continue;
+    const title = caption(event.title), decision = caption(event.decision);
+    if (!title || !decision || !Array.isArray(event.lines) || event.lines.length < 2 || event.lines.length > 12) continue;
+    const summaries = event.lines.map(line => ({ actorId:line?.actorId, text:caption(line?.text) }));
+    if (summaries.some(line => !line.text || (line.actorId !== 'codex' && !attendees.includes(line.actorId))) ||
+        !attendees.every(guest => summaries.some(line => line.actorId === guest))) continue;
+    const lines = [{ actorId:'codex', text:title }, ...summaries, { actorId:'codex', text:decision, decision:true }];
+    decks.set(id, { id, turnId, at, kind, title, attendees, lines });
+  }
+  return [...decks.values()].sort((a, b) => a.at - b.at);
+}
+
 // Never turn an arbitrary path, URL, or markup from a conversation into media.
 const previewKinds = { code: 'Editor', terminal: 'Terminal', text: 'Notes', image: 'Image preview' };
+function testSummary(value) {
+  const { status, total, passed, failed, skipped } = value;
+  if (status === 'running') return { status };
+  if (!['passed', 'failed', 'incomplete'].includes(status)) return null;
+  const valid = [total, passed, failed, skipped].every(n => Number.isSafeInteger(n) && n >= 0)
+    && total === passed + failed + skipped;
+  if (status === 'passed' && (!valid || !passed || failed)) return null;
+  return { status, ...(valid && { total, passed, failed, skipped }) };
+}
 export const isPreviewSource = src => typeof src === 'string' && /^\.\/preview\/[a-zA-Z0-9_-]{1,160}$/.test(src);
 function preview(value) {
   if (typeof value?.kind !== 'string' || !Object.hasOwn(previewKinds, value.kind)) return null;
@@ -70,7 +103,8 @@ function preview(value) {
   const mode = value.mode === 'read' || (kind === 'text' && value.mode !== 'write') ? 'read' : 'write';
   const content = mode === 'read' ? value.content.slice(0, 8000) : value.content.slice(-8000);
   const added = Number.isSafeInteger(value.added) && value.added > 0 && value.added <= content.length;
-  return { kind, title, sequence: key, mode, content, ...(added && { added: value.added }) };
+  const qa = kind === 'terminal' && value.qa && testSummary(value.qa);
+  return { kind, title, sequence: key, mode, content, ...(added && { added: value.added }), ...(qa && { qa }) };
 }
 
 function normalize(agent) {
@@ -95,6 +129,18 @@ function normalize(agent) {
         ({ terminal: 'Terminal', code: 'Editor', text: 'Activity', task: 'Assignment' })[kind],
     },
   };
+}
+
+// The printer and desk visit have their own clock. A checkmark requires a
+// matching grade, even after the animation has ended or the tab reopens.
+function taskState(person) {
+  if (person.result === 'working') return 'active';
+  if (person.result === 'failed') return 'attention';
+  if (person.result !== 'complete') return 'queued';
+  const grade = person.lastVerdict;
+  if (!person.turnId || grade?.turnId !== person.turnId || grade.employeeId !== person.id ||
+      !isVerdict(grade.verdict)) return 'review';
+  return ['excellent', 'adequate'].includes(grade.verdict) ? 'done' : 'attention';
 }
 
 // Deliveries are visual acknowledgements of a real completion. They never assign
@@ -254,6 +300,7 @@ export class FloorFeed {
       next.set(id, person);
     }
     this.people = next;
+    const meetings = discussions(state, next, now);
     const meeting = this.kickoff(state, next, now, activity);
     // The server retains recent exchanges. Release them alongside the agenda
     // so an immediate peer message cannot take the floor before kickoff.
@@ -268,21 +315,23 @@ export class FloorFeed {
     }
     const employees = ordered.sort((a, b) => (a.seat ?? 99) - (b.seat ?? 99));
     const active = Boolean(state.active || (!state.checkIn && employees.some(working)));
-    const tasks = employees.map(p => {
-      const needsFix = p.lastVerdict?.turnId === p.turnId && ['changes','bad'].includes(p.lastVerdict?.verdict);
-      const state = this.deliveries.has(p.id) ? 'review' : needsFix ? 'attention'
-        : ({ complete: 'done', failed: 'attention', working: 'active' })[p.result] || 'queued';
-      return { title: p.task ? p.name + ' · ' + p.task : p.name, state };
-    });
+    const assigned = Array.isArray(state.assignments) ? new Set(state.assignments) : null;
+    const tasks = employees.filter(p => !assigned || assigned.has(p.id)).map(p => ({
+      title: p.task ? p.name + ' · ' + p.task : p.name, state: taskState(p),
+    }));
+    const boardState = state.active || tasks.some(t => t.state === 'active') ? 'active'
+      : tasks.some(t => t.state === 'attention') ? 'attention'
+      : tasks.some(t => t.state === 'review') ? 'review'
+      : tasks.length && tasks.every(t => t.state === 'done') ? 'done' : 'queued';
     return {
       serverNow: now, turnId: state.turnId, turnActive: Boolean(state.active),
       activeId: active ? state.session : null, employees, activity, reviewVisit, speech,
       usage: state.usage ?? null, checkIn: state.checkIn ? { ...state.checkIn, dismiss: false } : null,
-      deployments, meeting, transfers, reviewError: state.reviewError,
+      deployments, meeting, meetings, transfers, reviewError: state.reviewError,
       preview: preview(state.preview),
       project: text(state.project, 120) || 'Local project', tokens: tokens(state.tokens), detail: text(state.detail, 8000),
       checklist: { title: text(state.task, 2000) || (active ? 'Current assignment' : 'Ready for a task'),
-        state: active ? 'active' : reviewVisit ? 'review' : tasks.some(t => t.state === 'attention') ? 'attention' : tasks.length ? 'done' : 'queued', tasks },
+        state: boardState, tasks },
     };
   }
 }
