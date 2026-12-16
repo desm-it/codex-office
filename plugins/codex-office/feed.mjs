@@ -71,7 +71,7 @@ class Thread {
     if (record?.type !== 'session_meta' || m?.id !== this.id || (this.parent && parent !== this.parent) ||
         (spawn?.parent_thread_id && spawn.parent_thread_id !== this.parent) ||
         !m.cwd || await realpath(m.cwd) !== this.cwd) throw Error('Office thread or workspace mismatch.');
-    this.meta = { name: String(m.agent_path || spawn?.agent_path || m.agent_nickname || ''), role: m.agent_role || spawn?.agent_role,
+    this.meta = { name: String(m.agent_path || spawn?.agent_path || m.agent_nickname || spawn?.agent_nickname || ''), role: m.agent_role || spawn?.agent_role,
       start: m.subagent_history_start_ordinal ?? 0 };
   }
 
@@ -115,16 +115,27 @@ class Thread {
     if (p.type === 'agent_message' && p.phase === 'commentary') return note(p.message);
     const item = p.type === 'sub_agent_activity' ? p : p.item;
     if (!item || (item.type !== 'sub_agent_activity' && !['item_started','item_completed'].includes(p.type))) return;
-    if (item.type === 'SubAgentActivity' || item.type === 'sub_agent_activity') {
-      const id = item.agent_thread_id;
-      if (!validId(id) || id === this.id || item.kind !== 'started') return;
-      const name = typeof item.agent_path === 'string' ? item.agent_path.split('/').pop() : '';
+    const register = (id, label) => {
+      if (!validId(id) || id === this.id) return;
+      const name = typeof label === 'string' ? label.split('/').pop() : '';
       this.children.set(id, { name, at });
       update('Delegating work');
+    };
+    if (item.type === 'SubAgentActivity' || item.type === 'sub_agent_activity') {
+      if (item.kind === 'started') register(item.agent_thread_id, item.agent_path || item.agent_nickname);
+    } else if (item.type === 'CollabAgentToolCall') {
+      // Some app versions record spawns as completed tool calls. Only follow
+      // their explicit recipients, never a wait/send event, prompt or result.
+      if (p.type !== 'item_completed' || item.tool !== 'spawn_agent' || item.status !== 'completed' ||
+          item.sender_thread_id !== this.id || !Array.isArray(item.receiver_thread_ids)) return;
+      for (const id of item.receiver_thread_ids) {
+        const receiver = Array.isArray(item.receiver_agents) && item.receiver_agents.find(agent => agent?.thread_id === id);
+        register(id, receiver?.agent_nickname);
+      }
     } else if (item.type === 'AgentMessage' && item.phase === 'commentary') {
       note(item.content?.[0]?.text);
     } else if (Object.hasOwn(activities, item.type)) update(activities[item.type]);
-    else if (item.type === 'Extension' && item.kind === 'web_search') update('Checking sources');
+    else if (item.type === 'Extension' && ['web_search', 'web.search'].includes(item.kind)) update('Checking sources');
   }
 
   async read(sessions) {

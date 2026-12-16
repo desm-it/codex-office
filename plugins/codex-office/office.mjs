@@ -28,6 +28,7 @@ async function serve() {
   const base = '/' + token + '/';
   const labels = new Map();
   let title = '', host, busy, last = Date.now();
+  const snapshot = () => busy ??= feed.snapshot().finally(() => { busy = null; });
   const files = new Map();
   for (const name of await readdir(assets)) {
     const mime = types[extname(name)];
@@ -58,18 +59,24 @@ async function serve() {
           }
           const [main,...rows] = JSON.parse(body);
           title = main.trim().slice(0,120);
+          const requested = new Set();
           for (const row of rows.slice(0,8)) {
             const [name,role,task] = row.split('|').map(x => x.trim());
-            if (name && role && task) labels.set(name.toLowerCase(), { role: role.slice(0,36), task: task.slice(0,160) });
+            if (!name || !role || !task) continue;
+            requested.add(name.toLowerCase());
+            labels.set(name.toLowerCase(), { role: role.slice(0,36), task: task.slice(0,160) });
           }
-          return send(200,'Brief updated');
+          if (!requested.size) return send(200,'Brief updated');
+          const { agents } = await snapshot();
+          const present = new Set(agents.map(a => a.name.toLowerCase()));
+          const visible = [...requested].filter(name => present.has(name)).length;
+          return send(200, `Brief updated. ${visible}/${requested.size} visible in this office.`);
         }
       }
       if (req.method !== 'GET') return send(405, 'Read only');
       if (name === 'state.json') {
         last = Date.now();
-        busy ??= feed.snapshot().finally(() => { busy = null; });
-        const state = await busy;
+        const state = await snapshot();
         const agents = state.agents.map(a => ({...a,...labels.get(a.name.toLowerCase())}));
         return send(200, JSON.stringify({...state, task:title || state.task, agents}), 'application/json');
       }

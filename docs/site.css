@@ -149,8 +149,8 @@ footer a { font-weight: 650; }
 .setup h2 { font-size: clamp(42px, 4.2vw, 60px); margin-bottom: 20px; }
 .setup p:not(.label) { font-size: clamp(16px, 1.25vw, 19px); color: #604651; text-wrap: pretty; }
 .setup code { font: bold .92em var(--mono); white-space: nowrap; color: var(--accent); }
-.manual { display: inline-block; margin-top: 20px; font-size: 15px; font-weight: 650; }
-.manual:hover { color: var(--accent); }
+.downloads { display: flex; flex-wrap: wrap; gap: 12px 20px; margin-top: 20px; font-size: 15px; font-weight: 650; }
+.downloads a:hover { color: var(--accent); }
 .prompt-box { padding: clamp(20px, 2.4vw, 34px); border: 2px solid var(--ink); border-radius: 9px; background: #fffaeb; box-shadow: 0 5px #dbb58c; }
 .setup #prompt { font: 15px/1.65 var(--mono); color: var(--ink); overflow-wrap: anywhere; }
 .copy-row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
@@ -162,6 +162,7 @@ footer a { font-weight: 650; }
 footer { border-top: 1px solid #bc9987; }
 @media (max-width: 870px) {
   .setup { grid-template-columns: 1fr; gap: 26px; }
+  .downloads { justify-content: center; }
   .setup > div:first-child { text-align: center; max-width: 30em; margin: auto; }
 }
 @media (max-width: 560px) {

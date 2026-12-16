@@ -23,7 +23,7 @@ Label the real team after spawning. From the same working directory run the foll
 sh "/absolute/path/to/open.sh" brief 'Fix the navigation' 'Maya|Designer|Review spacing' 'Sam|Engineer|Fix keyboard focus'
 ```
 
-This updates labels in memory. It never creates an agent. The viewer follows actual starts, updates and completions automatically. Review the work before reporting success. An animation does not establish approval or deployment. If the app cannot spawn subagents, report this and leave the office empty.
+This updates labels in memory. It never creates an agent. Check the visible count in the reply before saying the team is on the floor. If a name is missing, verify the spelling against the app's Subagents list and retry the brief once after a few seconds. If still missing, report that the viewer has yet to confirm the hire. Do not spawn a duplicate. The viewer follows actual starts, updates and completions automatically. Review the work before reporting success. An animation does not establish approval or deployment. If the app cannot spawn subagents, report this and leave the office empty.
 
 ## Close
 
