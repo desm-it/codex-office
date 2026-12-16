@@ -132,3 +132,36 @@ test('design images follow native file URLs, refresh in place, and stay inside t
     rmSync(home, { recursive:true, force:true });
   }
 });
+
+test('only an explicit local report for an approved completed turn queues one USB trip', async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'office-rack-')));
+  const done = [{ type:'task_complete' }];
+  const a = chat(home, 'Ship', 'sam', done);
+  const b = chat(home, 'Revise', 'sam', done);
+  try {
+    const url = await a('open');
+    const other = await b('open');
+    assert.equal((await state(url)).deployment, null);
+    await assert.rejects(a('deployed', 'Sam'), /approving review/);
+    await a('review', 'Sam', 'excellent');
+    assert.equal((await state(url)).deployment, null);
+    assert.equal((await request(url + 'deployed', {method:'POST', body:'["Sam"]'})).status, 405);
+    await assert.rejects(a('deployed', 'Imaginary'), /one visible employee/);
+    await b('review', 'Sam', 'changes', 'Missing tests', 'Cover the click');
+    await assert.rejects(b('deployed', 'Sam'), /approving review/);
+    assert.match(await a('deployed', 'Sam'), /USB animation/);
+    const result = await state(url);
+    const {deployment, agents:[sam]} = result;
+    assert.equal(deployment.turnId, sam.turnId);
+    assert.equal(deployment.employeeId, sam.id);
+    assert.ok(deployment.at >= sam.lastVerdict.at);
+    assert.match(await a('deployed', 'sam'), /already reported/);
+    assert.deepEqual((await state(url)).deployment, deployment);
+    assert.equal((await state(other)).deployment, null);
+    await assert.rejects(a('fire','Sam'), /Use open/);
+    assert.equal((await state(url)).agents[0].reviewCount,1);
+  } finally {
+    await Promise.allSettled([a('stop'), b('stop')]);
+    rmSync(home, {recursive:true,force:true});
+  }
+});

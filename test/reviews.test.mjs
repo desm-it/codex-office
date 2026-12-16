@@ -24,6 +24,22 @@ function watchUntilLastLine(reviews, state, scene, tick) {
   tick((scene.endsAt - scene.startsAt - 1) % 5000);
 }
 
+function waitForSupport(reviews, state, tick) {
+  for (let second = 0; second < 30; second++) {
+    assert.equal(reviews.snapshot(state).checkIn, null);
+    tick(1000);
+  }
+  const scene = reviews.snapshot(state).checkIn;
+  assert.equal(scene?.kind, 'support');
+  return scene;
+}
+
+function finish(reviews, state, scene, tick) {
+  watchUntilLastLine(reviews, state, scene, tick);
+  tick(1);
+  return reviews.snapshot(state);
+}
+
 test('no synthetic grades, no storage before a real review, and no mutations to the feed', t => {
   const { state, reviews, directory } = fixture(t);
   const original = structuredClone(state);
@@ -204,4 +220,110 @@ test('broken storage cannot crash snapshots or silently discard existing history
   writeFileSync(directory, 'Not a directory');
   assert.throws(() => reviews.grade(state, 'Chen', 'excellent'), /unavailable/);
   assert.equal(reviews.snapshot(state).agents[2].reviewCount, 0);
+});
+
+test('a friendly check-in changes only the face for three minutes, including across restart', t => {
+  const { state, reviews, open, tick } = fixture(t);
+  reviews.grade(state, 'Axel', 'adequate');
+  reviews.grade(state, 'Bea', 'excellent');
+  const before = reviews.snapshot(state).agents[0];
+  assert.equal(before.mood, 'sad');
+  assert.equal(before.warning, null);
+  const scene = waitForSupport(reviews, state, tick);
+  assert.equal(scene.employeeId, before.id);
+  assert.equal(scene.dismiss, false);
+  assert.equal(scene.comparison.peerAverage, 2);
+  assert.ok(scene.lines.some(line => line.speaker === before.id));
+  assert.ok(scene.lines.some(line => line.speaker === 'codex'));
+  const after = finish(reviews, state, scene, tick);
+  assert.equal(after.checkIn, null);
+  const expected = { ...before, mood: 'happy', cheeredUntil: scene.endsAt + 180_000 };
+  assert.deepEqual(after.agents[0], expected);
+  const resumed = open();
+  tick(179_999);
+  assert.deepEqual(resumed.snapshot(state).agents[0], expected);
+  tick(1);
+  assert.deepEqual(resumed.snapshot(state).agents[0], before);
+  for (let second = 0; second < 120; second++) {
+    tick(1000);
+    assert.equal(resumed.snapshot(state).checkIn, null);
+  }
+  assert.equal(open('different-chat').snapshot(state).agents[0].cheeredUntil, null);
+});
+
+test('warning takes priority, cheers a sad guest, and leaves actual review data alone', t => {
+  const { state, reviews, tick } = fixture(t);
+  reviews.grade(state, 'Axel', 'adequate');
+  reviews.grade(state, 'Bea', 'excellent');
+  state.agents[1].turnId = 'update';
+  reviews.grade(state, 'Bea', 'changes', 'Focus moved.', 'Restore it.');
+  reviews.grade(state, 'Chen', 'excellent');
+  tick(20_000);
+  const { checkIn, agents } = reviews.snapshot(state);
+  assert.equal(agents[0].mood, 'sad');
+  assert.equal(checkIn.kind, 'warning');
+  assert.equal(checkIn.employeeId, agents[1].id);
+  const guest = finish(reviews, state, checkIn, tick).agents[1];
+  assert.equal(guest.warning, null);
+  assert.equal(guest.checkInCount, 1);
+  assert.equal(guest.performanceMood, 'sad');
+  assert.equal(guest.mood, 'happy');
+  assert.equal(guest.cheeredUntil, checkIn.endsAt + 180_000);
+  assert.equal(guest.reviewCount, 2);
+  assert.equal(guest.usefulness, 2);
+  assert.deepEqual(guest.lastVerdict, agents[1].lastVerdict);
+  state.agents[1].turnId = 'revision';
+  reviews.grade(state, 'Bea', 'adequate');
+  assert.equal(reviews.snapshot(state).agents[1].cheeredUntil, null);
+});
+
+test('quiet time and encouragement are interrupted by work, offline gaps and hidden polls', t => {
+  const { state, reviews, tick } = fixture(t);
+  reviews.grade(state, 'Axel', 'adequate');
+  reviews.grade(state, 'Bea', 'excellent');
+  const passive = () => reviews.snapshot(state, { advance: false });
+  reviews.snapshot(state);
+  for (let n = 0; n < 40; n++) {
+    tick(1000);
+    assert.equal(passive().checkIn, null);
+  }
+  const first = waitForSupport(reviews, state, tick);
+  for (let n = 0; n < 30; n++) {
+    tick(1000);
+    assert.equal(passive().checkIn?.id, first.id);
+  }
+  assert.equal(reviews.snapshot(state).agents[0].cheeredUntil, null);
+  const resumed = waitForSupport(reviews, state, tick);
+  assert.notEqual(resumed.id, first.id);
+  state.agents[1].status = 'working';
+  assert.equal(reviews.snapshot(state).checkIn, null);
+  state.agents[1].status = 'complete';
+  waitForSupport(reviews, state, tick);
+  state.active = true;
+  assert.equal(reviews.snapshot(state).checkIn, null);
+  state.active = false;
+  waitForSupport(reviews, state, tick);
+  state.agents[0].turnId = 'fast-new-task';
+  assert.equal(reviews.snapshot(state).checkIn, null);
+  assert.equal(reviews.snapshot(state).agents[0].mood, 'sad');
+});
+
+test('support rotates through sad guests, remembers prior visits, and uses each personality', t => {
+  const { state, reviews, tick, open } = fixture(t);
+  state.agents[0].avatar = 0;
+  state.agents[1].avatar = 8192;
+  reviews.grade(state, 'Axel', 'adequate');
+  reviews.grade(state, 'Bea', 'adequate');
+  reviews.grade(state, 'Chen', 'excellent');
+  const first = waitForSupport(reviews, state, tick);
+  assert.equal(first.employeeId, state.agents[0].id);
+  assert.ok(first.lines.some(line => /espresso/i.test(line.text)));
+  finish(reviews, state, first, tick);
+  tick(16 * 60_000);
+  const resumed = open();
+  const second = waitForSupport(resumed, state, tick);
+  assert.equal(second.employeeId, state.agents[1].id);
+  assert.ok(second.lines.some(line => /overachieved/i.test(line.text)));
+  finish(resumed, state, second, tick);
+  assert.equal(waitForSupport(resumed, state, tick).employeeId, first.employeeId);
 });

@@ -395,8 +395,9 @@ function drawMood(button, person) {
     button.dataset.mood = mood;
     button.replaceChildren(moodIcon(mood));
   }
-  button.title = 'View performance · ' + moodIconArt[mood].label;
-  button.setAttribute('aria-label', 'View performance for ' + person.name + ' · ' + moodIconArt[mood].label);
+  const label = person.cheeredUntil ? 'Feeling better after a check-in' : moodIconArt[mood].label;
+  button.title = 'View performance · ' + label;
+  button.setAttribute('aria-label', 'View performance for ' + person.name + ' · ' + label);
 }
 
 const average = p => p.reviewCount > 0 && Number.isFinite(p.usefulness) ? p.usefulness / p.reviewCount : null;
@@ -425,6 +426,9 @@ function performanceDetails(person, roster) {
     comparison.append(element('strong', label), ' the coworker average of ' + shown(peerMean) + '.');
   }
   body.append(stats, comparison);
+  if (person.cheeredUntil) {
+    body.append(element('p', 'Feeling better after a chat with Codex. The score stays the same.', 'performance-verdict'));
+  }
   if (person.lastVerdict?.text) {
     body.append(element('p', 'Last grade · ' + person.lastVerdict.text, 'performance-verdict'));
   }
@@ -588,7 +592,7 @@ export class CrewCards {
       const warning = person.warning ?? {};
       const roster = [...this.cards.values()].map(item => item.person).filter(p => p.id !== 'codex');
       const key = JSON.stringify(scores
-        ? [this.reviewError, roster.map(p => [p.id, p.name, p.mood, p.usefulness, p.reviewCount, p.peerAverage, p.lastVerdict, p.checkInCount])]
+        ? [this.reviewError, roster.map(p => [p.id, p.name, p.mood, p.cheeredUntil, p.usefulness, p.reviewCount, p.peerAverage, p.lastVerdict, p.checkInCount])]
         : [person.name, warning]);
       if (key === lastKey) return;
       lastKey = key;

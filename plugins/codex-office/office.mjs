@@ -29,6 +29,10 @@ async function serve() {
   const admin = randomBytes(32).toString('hex');
   const base = '/' + token + '/';
   const labels = new Map();
+  // A receipt for an already completed deployment. This viewer has no
+  // credentials, deploy command, or access to a deployment service.
+  let deployment = null;
+  const reported = new Set();
   let title = '', briefTurn, host, busy, last = Date.now();
   const snapshot = () => busy ??= feed.snapshot().finally(() => { busy = null; });
   async function labeledState() {
@@ -44,7 +48,11 @@ async function serve() {
       if (label.turnId !== agent.turnId) return { ...agent, role: label.role };
       return { ...agent, role: label.role, task: label.task, assignmentId: label.assignmentId };
     });
-    return {...state, task:briefTurn === state.turnId && title ? title : state.task, agents};
+    if (deployment && (Date.now() - deployment.at >= 120_000 ||
+        !agents.some(a => a.id === deployment.employeeId && a.turnId === deployment.turnId && a.status === 'complete'))) {
+      deployment = null;
+    }
+    return {...state, task:briefTurn === state.turnId && title ? title : state.task, agents, deployment};
   }
   const files = new Map();
   for (const name of await readdir(assets)) {
@@ -67,7 +75,7 @@ async function serve() {
       const name = req.url.slice(base.length).split('?')[0] || 'index.html';
       if (req.method === 'POST' && !req.headers.origin && req.headers.authorization === 'Bearer ' + admin) {
         if (name === 'stop') { send(200,'Stopped'); return stop(); }
-        if (name === 'brief' || name === 'review') {
+        if (name === 'brief' || name === 'review' || name === 'deployed') {
           let body = '';
           req.setEncoding('utf8');
           for await (const chunk of req) {
@@ -75,6 +83,21 @@ async function serve() {
             if (body.length > 5000) return send(400, 'Request too large');
           }
           const [main,...rows] = JSON.parse(body);
+          if (name === 'deployed') {
+            if (typeof main !== 'string' || !main.trim() || rows.length) return send(400, 'Use deployed NAME');
+            const state = reviews.snapshot(await labeledState(), { advance: false });
+            const matches = state.agents.filter(a => a.id === main || a.name.toLowerCase() === main.trim().toLowerCase());
+            if (matches.length !== 1) return send(400, 'Choose one visible employee by name or ID.');
+            const agent = matches[0], review = agent.lastVerdict;
+            if (agent.status !== 'complete' || !agent.turnId || review?.turnId !== agent.turnId ||
+                !['excellent', 'adequate'].includes(review.verdict)) {
+              return send(400, 'The latest completed turn needs an approving review first.');
+            }
+            if (reported.has(review.id)) return send(200, 'Deployment already reported for this review.');
+            reported.add(review.id);
+            deployment = { id: randomBytes(16).toString('hex'), employeeId: agent.id, turnId: agent.turnId, at: Date.now() };
+            return send(200, 'Recorded the deployment for the USB animation.');
+          }
           if (name === 'review') {
             const corrected = rows.at(-1) === '--corrected';
             if (corrected) rows.pop();
@@ -198,7 +221,7 @@ async function launch() {
 async function main() {
   if (!validId(threadId)) throw Error('Open this skill from a local Codex chat with a project folder.');
   if (action === 'serve') return serve();
-  if (!['open','stop','brief','review','status'].includes(action)) throw Error('Use open, status, brief, review or stop.');
+  if (!['open','stop','brief','review','deployed','status'].includes(action)) throw Error('Use open, status, brief, review, deployed or stop.');
   await mkdir(runtime, {recursive:true, mode:0o700});
   const info = action === 'open' ? await launch() : await current();
   if (!info) throw Error('This chat has no open office.');

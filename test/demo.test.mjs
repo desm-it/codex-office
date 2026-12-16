@@ -80,6 +80,11 @@ test('demo keeps a stable opening, distinct faces, a usage window and an inspect
   assert.deepEqual(writing(64_000).warning, flagged.warning);
   assert.equal(writing(64_800).warning, null);
   assert.equal(writing(64_800).checkInCount, 1);
+  assert.equal(writing(64_800).mood, 'happy');
+  assert.equal(writing(64_800).usefulness, flagged.usefulness);
+  assert.equal(writing(64_800).reviewCount, flagged.reviewCount);
+  assert.equal(frame(14_400).deployment, null);
+  assert.equal(frame(15_200).deployment.employeeId, 'rail-Kit');
   const fixed = writing(76_000);
   assert.equal(fixed.reviewCount, flagged.reviewCount + 1);
   assert.equal(fixed.usefulness, flagged.usefulness + 1);
@@ -94,7 +99,7 @@ for (const compact of [false, true]) {
     const motion = new OfficeMotion(compact);
     // Exercise two loops without resetting the feed, speech queue or game.
     for (let base = 0; base < 168_000; base += 84_000) {
-      const printed = [], reviews = [], dialogue = new Set(), briefs = new Set();
+      const printed = [], reviews = [], dialogue = new Set(), briefs = new Set(), usb = new Set();
       let previousCue, previousPrint;
       for (let t = base; t < base + 84_000; t += 25) {
         const now = origin + t;
@@ -103,6 +108,12 @@ for (const compact of [false, true]) {
           motion.sync(snapshot, snapshot.employees);
         }
         motion.tick(.025, now);
+        if (motion.deployment) {
+          assert.equal(motion.deployment.employeeId, 'rail-Kit');
+          assert.ok(reviews.some(([id]) => id === 'rail-Kit'));
+          if (base === 0) assert.ok(t < 41_600, 'Finish the opening rack trip before the check-in');
+          usb.add(motion.deployment.phase);
+        }
         const printer = [...motion.actors.values()].find(a => a.action === 'printing')?.id;
         if (printer && previousPrint !== printer) printed.push(printer);
         previousPrint = printer;
@@ -123,6 +134,7 @@ for (const compact of [false, true]) {
         }
       }
       assert.ok(briefs.has('Pin platform numbers'));
+      assert.deepEqual([...usb], ['pickup', 'carry', 'insert', 'deploy', 'success', 'return']);
       assert.ok(briefs.has('Add the platform'));
       assert.deepEqual(printed, ['rail-Kit', 'rail-Remy', 'rail-Remy']);
       assert.deepEqual(reviews, [['rail-Kit', 'excellent'], ['rail-Remy', 'changes'], ['rail-Remy', 'adequate']]);

@@ -189,6 +189,10 @@ export function example(elapsed, now = Date.now()) {
     person.peerAverage = peers.reduce((n, p) => n + p.usefulness / p.reviewCount, 0) / peers.length;
     const gap = person.usefulness / person.reviewCount - person.peerAverage;
     person.mood = gap > .1 ? 'happy' : gap < -.1 ? 'sad' : 'neutral';
+    if (person === remy && person.mood === 'sad' && now >= endsAt && t < 76_000) {
+      person.cheeredUntil = endsAt + 180_000;
+      person.mood = 'happy';
+    }
   }
   // The expanded coordinator desk follows the sample work under review.
   const preview = t < 4000 ? {
@@ -206,6 +210,9 @@ export function example(elapsed, now = Date.now()) {
     tokens: 25_430 + agents.reduce((sum, p, i) => sum + p.tokens - initialTokens[i], 0),
     usage: { usedPercent: 36 + Math.floor(t / 16_000), windowDurationMins: 300,
       resetsAt: Math.floor((now - elapsed) / 1000) + 10800 },
+    // Reserve Kit after approval, before the next lounge break. The rack
+    // trip waits for both printouts and reviews. This is a fictional event.
+    deployment: t >= 15_200 ? { id: 'demo-rack-' + start, employeeId: kit.id, turnId: kit.turnId, at: start + 15_200 } : null,
     detail, agents, checkIn, preview,
   };
 }

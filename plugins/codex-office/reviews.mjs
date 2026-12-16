@@ -17,6 +17,17 @@ const replies = {
   snacker: ['A checkpoint before lunch.', 'Crumbs. I’ll double-check.'],
   showman: ['Time for a better second act.', 'Let’s nail the next take.'],
 };
+const supportReplies = {
+  coffee: ['My espresso has more focus than I do.', 'One small step. One small coffee.'],
+  dry: ['I may have overachieved at worrying.', 'Fine. I can manage one tiny victory.'],
+  precise: ['I keep checking the same detail.', 'I’ll set a clear stopping point.'],
+  detective: ['Too many leads. Where do I start?', 'One clue at a time. Got it.'],
+  snacker: ['This feels like a lot to chew on.', 'Bite-sized tasks. I like that.'],
+  showman: ['Bit of stage fright, honestly.', 'A rehearsal first. Then showtime!'],
+};
+const quietTime = 30_000;
+const cheerDuration = 3 * 60_000;
+const supportCooldown = 15 * 60_000;
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const reviewId = agent => hash(JSON.stringify([agent.id, agent.turnId]));
@@ -29,7 +40,8 @@ function validRow(row) {
     typeof row.grade === 'string' && Object.hasOwn(grades, row.grade) &&
     (!issue(row) || (note(row.reason) && note(row.nextStep))) &&
     (row.corrected === undefined || row.corrected === true) &&
-    (row.checkInAt === undefined || Number.isFinite(row.checkInAt));
+    (row.checkInAt === undefined || Number.isFinite(row.checkInAt)) &&
+    (row.cheeredAt === undefined || Number.isFinite(row.cheeredAt));
 }
 
 function stats(agent, rows) {
@@ -57,17 +69,37 @@ function stats(agent, rows) {
     warning, employment: warning ? 'at_risk' : 'linked', lastVerdict: lastVerdict ?? null };
 }
 
-function compare(person, agents) {
+function compare(person, agents, now, lastCheer) {
   const peers = agents.filter(p => p.id !== person.id && p.id !== 'codex' && p.reviewCount);
   const peerAverage = peers.length ? peers.reduce((n, p) => n + p.usefulness / p.reviewCount, 0) / peers.length : null;
   const average = person.reviewCount ? person.usefulness / person.reviewCount : null;
   const diff = (average === null || peerAverage === null) ? 0 : average - peerAverage;
   const tolerance = Number.EPSILON * 8 * Math.max(1, Math.abs(average), Math.abs(peerAverage));
-  const mood = diff > .1 + tolerance ? 'happy' : diff < -.1 - tolerance ? 'sad' : 'neutral';
-  return { ...person, mood, peerAverage };
+  const performanceMood = diff > .1 + tolerance ? 'happy' : diff < -.1 - tolerance ? 'sad' : 'neutral';
+  const until = lastCheer && lastCheer.id === person.lastVerdict?.id ? lastCheer.cheeredAt + cheerDuration : null;
+  const cheeredUntil = performanceMood === 'sad' && until > now ? until : null;
+  return { ...person, mood: cheeredUntil ? 'happy' : performanceMood, performanceMood, cheeredUntil, peerAverage };
 }
 
-function meeting(person, agents, rows, now) {
+function schedule(kind, employeeId, now, lines, comparison) {
+  const talkAt = now + 9000;
+  return { id: randomUUID(), kind, employeeId, startsAt: now, talkAt, endsAt: talkAt + lines.length * 3400,
+    lines, dismiss: false, comparison };
+}
+
+function supportMeeting(person, now) {
+  const { id, peerAverage } = person;
+  const [concern, plan] = supportReplies[personality(person)];
+  return schedule('support', id, now, [
+    { speaker: 'codex', text: 'How are you feeling about the next task?' },
+    { speaker: id, text: concern },
+    { speaker: 'codex', text: 'Pick one small step. I’ll check it with you.' },
+    { speaker: id, text: plan },
+    { speaker: 'codex', text: 'You’ve got this. I’m in your corner.' },
+  ], { peerAverage });
+}
+
+function warningMeeting(person, agents, rows, now) {
   const { id, warning, reviewCount, usefulness, peerAverage } = person;
   const peerCount = agents.reduce((n, p) => n + (p.id === id || p.id === 'codex' ? 0 : p.reviewCount), 0);
   const employee = hash(id);
@@ -86,9 +118,7 @@ function meeting(person, agents, rows, now) {
       urgent ? 'We need a closer check next time.' : 'Let’s check the next step.' },
     { speaker: 'codex', text: warning.nextStep },
   ];
-  const talkAt = now + 9000;
-  return { id: randomUUID(), employeeId: id, startsAt: now, talkAt, endsAt: talkAt + lines.length * 3400,
-    lines, dismiss: false, comparison: { peerAverage, badJobs, resolution } };
+  return schedule('warning', id, now, lines, { peerAverage, badJobs, resolution });
 }
 
 // The launcher serializes writes through one local process per chat. Persist only
@@ -124,6 +154,7 @@ export class OfficeReviews {
     }
     this.rows = rows;
     this.scene = null;
+    this.quietSince = null;
   }
 
   grade(state, selector, grade, reason = '', nextStep = '', { corrected = false } = {}) {
@@ -164,27 +195,62 @@ export class OfficeReviews {
   }
 
   snapshot(state, { advance = true } = {}) {
+    const now = this.now();
+    const cheers = new Map(this.rows.filter(row => row.cheeredAt !== undefined).map(row => [row.employee, row]));
+    const lastCheer = person => cheers.get(hash(person.id));
     const all = state.agents.map(agent => stats(agent, this.rows));
-    const agents = all.map(person => compare(person, all));
+    const agents = all.map(person => compare(person, all, now, lastCheer(person)));
     const result = () => ({ ...state, agents, checkIn: this.scene, ...(this.unavailable && { reviewError: unavailable }) });
     if (!advance || this.unavailable) return result();
-    const now = this.now();
     // An unattended conversation cannot clear a warning. Restart the scene
     // after a suspended tab, network outage or a missing viewer.
-    if (this.scene && now - this.lastAdvance > 8000) this.scene = null;
+    if (now - this.lastAdvance > 8000) {
+      this.scene = null;
+      this.quietSince = null;
+    }
     this.lastAdvance = now;
-    const eligible = p => p.warning && !state.active && !state.meeting && !state.reviewVisit &&
-      p.status !== 'working' && !p.printed && !p.handoff && now >= this.rows.at(-1).at + 20_000;
-    const person = this.scene ? agents.find(p => p.id === this.scene.employeeId && eligible(p)) : agents.find(eligible);
-    if (!person) this.scene = null;
-    else if (!this.scene) this.scene = meeting(person, agents, this.rows, now);
+    const free = !state.active && !state.meeting && !state.reviewVisit;
+    const idle = p => p.status !== 'working' && !p.printed && !p.handoff;
+    const warning = p => p.warning && free && idle(p) && now >= this.rows.at(-1).at + 20_000;
+
+    // Let real work and warnings go first. Include turn identities so even a
+    // short assignment between two polls interrupts an informal conversation.
+    const turns = JSON.stringify([state.turnId, ...agents.map(p => [p.id, p.turnId]).sort()]);
+    const quiet = free && agents.every(p => idle(p) && !p.warning);
+    if (!quiet || this.turns !== turns) {
+      this.quietSince = null;
+      if (this.scene?.kind === 'support') this.scene = null;
+    }
+    this.turns = turns;
+    if (quiet) this.quietSince ??= now;
+    const lastVisit = p => lastCheer(p)?.cheeredAt ?? -supportCooldown;
+    const support = p => p.id !== 'codex' && p.mood === 'sad' && ['idle', 'complete'].includes(p.status) &&
+      now - lastVisit(p) >= supportCooldown;
+    if (!this.scene) {
+      const flagged = agents.find(warning);
+      if (flagged) this.scene = warningMeeting(flagged, agents, this.rows, now);
+      else if (quiet && now - this.quietSince >= quietTime) {
+        const guest = agents.filter(support).sort((a, b) => lastVisit(a) - lastVisit(b))[0];
+        if (guest) this.scene = supportMeeting(guest, now);
+      }
+      return result();
+    }
+
+    const formal = this.scene.kind === 'warning';
+    const person = agents.find(p => p.id === this.scene.employeeId);
+    if (!person || !(formal ? warning(person) : support(person))) this.scene = null;
     else if (now >= this.scene.endsAt) {
       const employee = hash(person.id);
       const row = this.rows.findLast(r => r.employee === employee);
+      // Mood is temporary. Keep the existing grade and formal check-in count
+      // intact, even when the viewer restarts during a cooldown.
+      const updated = { ...row, ...(formal && { checkInAt: now }),
+        ...(person.performanceMood === 'sad' && { cheeredAt: now }) };
       try {
-        this.save(this.rows.map(r => r === row ? { ...r, checkInAt: now } : r));
+        this.save(this.rows.map(r => r === row ? updated : r));
       } catch {
         this.scene = null;
+        this.quietSince = null;
         return { ...state, agents, checkIn: null, reviewError: unavailable };
       }
       return this.snapshot(state);

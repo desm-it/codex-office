@@ -42,6 +42,18 @@ sh "/absolute/path/to/open.sh" review Sam changes 'Keyboard focus disappears' 'R
 
 Use `excellent` (+2) for a first-pass success, `adequate` (+1) for acceptable work or an accepted revision, `changes` (0) for a needed revision and `bad` (−1) for seriously deficient work. For changes or bad work, include a concise reason and next step. Keep these notes public-safe. They appear in the local office and persist in this chat's review history. When a later delivery resolves the specific warning, verify it and run `review Sam adequate --corrected` with the actual name. A flagged employee can have a performance conversation with Codex once both are idle. This affects the office display only.
 
+## Show a completed deployment
+
+After an authorized deployment has actually succeeded and you have verified it, report the milestone once for the employee whose reviewed work shipped. Use the same project and chat. For example, when Sam's latest delivery was approved and deployed, run the following command.
+
+```sh
+sh "/absolute/path/to/open.sh" deployed Sam
+```
+
+This only cues a USB trip to the rack. It never deploys code or authorizes a release. The employee's latest completed turn must have an `excellent` or `adequate` grade. Skip the cue for ordinary edits, tests, builds, unverified deployments and work with no matching approval. Never grade someone to unlock an animation.
+
+The office can play supportive conversations during quiet time. These can briefly lift a sad face. They have no effect on scores or real agent assignments. Never dismiss a native agent because of an office mood, warning or check-in.
+
 ## Close
 
 When the user asks to close this office, run the launcher with `stop` in the same project and chat. This stops only the viewer. Closing the tab also lets the local viewer time out after five minutes without polling. A different chat opens a separate office.

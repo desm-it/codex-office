@@ -29,6 +29,36 @@ const deploymentWindow = 120_000;
 const deploymentSeconds = { pickup: .7, insert: .8, deploy: 3.2, success: 1.1 };
 const deploymentNext = { pickup: 'carry', carry: 'insert', insert: 'deploy', deploy: 'success', success: 'return' };
 const deployAction = actor => actor.action.startsWith('deploy-');
+
+export function reviewedDeployment(person, report) {
+  const grade = person?.lastVerdict;
+  return Boolean(person && report && grade && Number.isInteger(person.seat) &&
+    typeof report.id === 'string' && /^[a-zA-Z0-9._:-]{1,128}$/.test(report.id) &&
+    typeof report.turnId === 'string' && report.turnId && Number.isFinite(report.at) &&
+    person.result === 'complete' && person.turnId === report.turnId && person.id === report.employeeId &&
+    grade.employeeId === person.id && grade.turnId === person.turnId && Number.isFinite(grade.at) && grade.at <= report.at &&
+    ['excellent', 'adequate'].includes(grade.verdict));
+}
+
+// Remember opaque release IDs only, and only in the current browser tab.
+// A hidden tab or a busy desk does not consume an event before pickup.
+function deploymentHistory() {
+  const key = 'codex-office-deployments';
+  const seen = new Set();
+  try {
+    const saved = JSON.parse(globalThis.window?.sessionStorage?.getItem(key) ?? '[]');
+    if (Array.isArray(saved)) for (const id of saved.slice(-60)) if (typeof id === 'string') seen.add(id);
+  } catch { /* Tab storage can be disabled. */ }
+  return {
+    has: id => seen.has(id),
+    add(id) {
+      seen.add(id);
+      if (seen.size > 60) seen.delete(seen.values().next().value);
+      try { globalThis.window?.sessionStorage?.setItem(key, JSON.stringify([...seen])); } catch { /* Keep in-memory deduplication. */ }
+    },
+  };
+}
+
 export const transferLifetime = 120_000;
 const transferAction = actor => actor.action.startsWith('transfer-');
 const transferKinds = new Set(['design', 'code', 'report']);
@@ -41,6 +71,7 @@ function meetingLayout(compact) {
   const head = left + width;
   return {
     x, y, w, h, door: at(x, row), table: [left, row, width, 1],
+    lamp: at(x + w - 2, y + h - 1),
     seats: [
       { cell: at(head, row), facing: 'west', approach: at(head + 1, row) },
       ...columns.flatMap(col => [
@@ -79,6 +110,7 @@ export function createLayout(compact) {
     chair: [2, chairRow, 2, 1],
     sofa: [4, sofaRow, 5, 1],
     table: at(5, chairRow),
+    lamp: at(2, nookBack + (compact ? 1 : 2)),
     plant: at(8, nookBack + 2),
     rug: [1.25, nookBack + .55, 8.7, compact ? 4.75 : 6.85],
   };
@@ -87,7 +119,9 @@ export function createLayout(compact) {
   const printer = compact ? [21, 19, 2, 1] : [40, 17, 3, 2];
   const rack = compact ? [14, 2, 2, 2] : [22, 2, 3, 2];
   const rackStop = at(rack[0] + 1, rack[1] + rack[3]);
-  const plants = compact ? [at(2, 10), at(21, 7), at(2, 27), at(21, 30)]
+  // All seasonal displays share one footprint so routes stay valid at midnight.
+  const decor = compact ? [1, 28, 3, 4] : [3, 13, 4, 5];
+  const plants = compact ? [at(2, 10), at(21, 7), at(2, 25), at(21, 30)]
     : [at(2, 13), at(14, 3), at(43, 13), at(24, 26), at(37, 3)];
   const desks = Array.from({ length: 8 }, (_, index) => {
     const x = compact ? [4, 14][index % 2] : [17, 23, 29, 35][index % 4];
@@ -114,9 +148,11 @@ export function createLayout(compact) {
   blocked.delete(key(...meeting.door));
   mark(...meeting.table);
   for (const { cell } of meeting.seats) mark(...cell, 1, 1);
-  for (const prop of [chiefDesk, fridge, cooler, pantry, table, shelf, printer, rack, nook.partition,
+  for (const prop of [chiefDesk, fridge, cooler, pantry, table, shelf, printer, rack, decor, nook.partition,
     nook.wallReturn, nook.chair, nook.sofa]) if (prop) mark(...prop);
-  for (const [x, y] of [nook.table, nook.plant]) mark(x, y, 1, 1);
+  for (const [x, y] of [nook.table, nook.plant, nook.lamp]) mark(x, y, 1, 1);
+  // The lamp base sits on the glass return. Leave clearance for its shade.
+  if (compact) mark(meeting.lamp[0], meeting.lamp[1] - 1, 1, 1);
   for (const [x, y] of plants) mark(x, y, 1, 1);
   for (const desk of desks) mark(desk.x, desk.y, desk.w, 2);
 
@@ -125,7 +161,7 @@ export function createLayout(compact) {
   const printerStop = at(printer[0], printer[1] + printer[3]);
   const espressoStop = at(pantry[0] + 2, pantry[1] + pantry[3]);
   return { ...size, compact, room, glassDoor, entry, chief, chiefDesk, fridge, cooler, pantry, table, nook, meeting, shelf,
-    printer, printerStop, rack, rackStop, desks, plants, fridgeStop, waterStop, espressoStop, blocked };
+    printer, printerStop, rack, rackStop, desks, plants, decor, fridgeStop, waterStop, espressoStop, blocked };
 }
 
 // The lid extends past the base tiles. Keep the artwork and the routes in sync.
@@ -272,7 +308,7 @@ function walkCells(actor, step, continuous) {
 const catCycle = ['watch', 'pet', 'roam', 'pet', 'nap'];
 const catDurations = { watch: 5, pet: 3, roam: 1.25, nap: 5.5 };
 const catPlaces = {
-  wide: { home: [42, 13], nap: [3, 15], roam: [[16, 12], [25, 19], [38, 12]] },
+  wide: { home: [42, 13], nap: [7, 18], roam: [[16, 12], [25, 19], [38, 12]] },
   compact: { home: [21, 8], nap: [2, 16], roam: [[9, 12], [11, 29], [20, 15]] },
 };
 const catFloor = layout => catPlaces[layout.compact ? 'compact' : 'wide'];
@@ -414,7 +450,7 @@ function ambientThought(actor, seconds) {
 }
 
 export class OfficeMotion {
-  constructor(compact, arrivals = {}, shownReviews, shownDeployments = new Set(), shownTransfers = new Set()) {
+  constructor(compact, arrivals = {}, shownReviews, shownDeployments = deploymentHistory(), shownTransfers = new Set()) {
     this.layout = createLayout(compact);
     this.cat = spawnCat(this.layout);
     this.pet = { clock: 0, after: .75, cycle: 0, desk: 0, roam: 0, trip: null, feed: null, lastWater: null, visible: true };
@@ -611,8 +647,7 @@ export class OfficeMotion {
           this.move(actor, this.layout.desks[person.seat].chair, 'desk');
         }
       } else if (!actor.leaving) {
-        const dismissed = dismissals.has(id) || (!actor.person.native && ['active', 'at_risk'].includes(actor.person.employment)) ||
-          (this.scheduledCheckIn?.employeeId === id && this.scheduledCheckIn.dismiss && this.time >= this.scheduledCheckIn.endsAt);
+        const dismissed = !actor.person.native && (dismissals.has(id) || ['active', 'at_risk'].includes(actor.person.employment));
         this.beginDeparture(actor, dismissed);
       }
     }
@@ -824,14 +859,16 @@ export class OfficeMotion {
   }
 
   queueDeployments(events) {
+    this.deploymentQueue = this.deploymentQueue.filter(event =>
+      reviewedDeployment(this.people.get(event.employeeId), event));
     if (!Array.isArray(events)) return;
     const now = this.time || Date.now();
     const pending = new Set(this.deploymentQueue.map(event => event.id));
     for (const event of events) {
-      if (typeof event?.id !== 'string' || !event.id || typeof event.employeeId !== 'string' ||
-          !Number.isFinite(event.at) || event.at < now - deploymentWindow || event.at > now + 5000 ||
+      if (!reviewedDeployment(this.people.get(event?.employeeId), event) ||
+          event.at < now - deploymentWindow || event.at > now + 5000 ||
           this.shownDeployments.has(event.id) || pending.has(event.id)) continue;
-      this.deploymentQueue.push({ id: event.id, employeeId: event.employeeId, at: event.at });
+      this.deploymentQueue.push({ id: event.id, employeeId: event.employeeId, turnId: event.turnId, at: event.at });
       pending.add(event.id);
     }
     this.deploymentQueue.sort((a, b) => a.at - b.at);
@@ -852,7 +889,7 @@ export class OfficeMotion {
   cancelUnavailableDeployment() {
     if (!this.deployTask) return;
     const actor = this.actors.get(this.deployTask.employeeId);
-    if (!this.canDeploy(actor)) this.finishDeployment(actor);
+    if (!reviewedDeployment(actor?.person, this.deployTask) || !this.canDeploy(actor)) this.finishDeployment(actor);
   }
 
   finishDeployment(actor) {
@@ -910,15 +947,19 @@ export class OfficeMotion {
     this.cancelUnavailableDeployment();
     if (!visible) return;
     if (!this.deployTask) {
-      // Wait to start, but don't interrupt a transfer to review a different desk.
-      if (this.meeting || this.reviewVisit || this.verdictPending) return;
+      if (!this.deploymentQueue.length) return;
+      // Start only once printing, reviews and conversations have cleared.
+      // An unrelated review later on need not interrupt the walk.
+      if (this.meeting || this.reviewVisit || this.verdictPending || this.checkIn ||
+          this.scheduledCheckIn?.endsAt > this.time || this.escort || this.visit || this.queue.length ||
+          [...this.actors.values()].some(actor => actor.arrival || actor.person.handoff || actor.person.printed)) return;
       this.deploymentQueue = this.deploymentQueue.filter(event =>
         event.at >= this.time - deploymentWindow && !this.shownDeployments.has(event.id));
       const index = this.deploymentQueue.findIndex(event => event.at <= this.time && this.canDeploy(this.actors.get(event.employeeId)));
       if (index < 0) return;
       const [event] = this.deploymentQueue.splice(index, 1);
       this.shownDeployments.add(event.id);
-      this.deployTask = { employeeId: event.employeeId };
+      this.deployTask = event;
       this.setDeploymentPhase(this.actors.get(event.employeeId), 'pickup');
     }
     const task = this.deployTask;
@@ -1019,7 +1060,7 @@ export class OfficeMotion {
     return actor && this.time < schedule.endsAt && canTakeBreak(actor.person) && !actor.arrival && !actor.leaving &&
       !actor.delivery && !this.lead.person.working && !this.meeting && !this.reviewVisit && !this.verdictPending &&
       !this.visit && !this.queue.length && !this.escort && !this.arrivalQueue.some(id => this.actors.get(id)?.arrival) &&
-      !this.hasDeployment(actor.id) && !this.hasTransfer(actor.id) && this.transferTask?.toId !== actor.id;
+      !this.deployTask && !this.hasTransfer(actor.id) && this.transferTask?.toId !== actor.id;
   }
 
   moveViaOffice(actor, end, action, avoid = null) {

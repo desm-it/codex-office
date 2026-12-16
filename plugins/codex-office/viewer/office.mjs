@@ -119,7 +119,7 @@ async function poll() {
   try {
     const motion = game.motion;
     const busy = document.hidden || feed.deliveries.size || motion.escort || motion.arrivalQueue.length ||
-      motion.visit || motion.queue.length || motion.reviewVisit || motion.verdictPending;
+      motion.visit || motion.queue.length || motion.reviewVisit || motion.verdictPending || motion.deployment;
     const response = await fetch('./state.json?floor=' + (busy ? 'busy' : 'ready'), {
       cache: 'no-store', signal: AbortSignal.timeout(5000),
     });
@@ -159,7 +159,8 @@ if (demo) {
   const frames = new Map();
   const illustrations = new Map();
   const show = () => {
-    const source = example(Date.now() - start);
+    const now = Date.now();
+    const source = example(now - start, now);
     for (const person of source.agents) {
       if (!Number.isInteger(person.stage)) continue;
       const key = person.id + ':' + person.stage;

@@ -1,6 +1,8 @@
 import { aquarium, checkInChair, atOwnDesk, avatarSeed, personality, codexPace, printerFrame, tile, validPace, workSpeed } from './game-model.mjs';
 import { isVerdict, roleMark, speechLines, verdicts } from './speech.mjs';
 import { typingHabits } from './typing.mjs';
+import { officeSeason } from './calendar.mjs';
+import { drawSeason } from './seasons.mjs';
 
 const ink = '#382b38';
 const furniture = ['#d58a70', '#e3b46d', '#87aaa3', '#ac93c3', '#89a3c4', '#d4858f', '#99a86e', '#e4b682'];
@@ -161,11 +163,12 @@ function officeProp(ctx, x, y, role) {
 
 // Fixed local clock anchors. Only the renderer reads these values.
 const daylight = ['#bbdcd4', '#e8ede1', '#eeefe0', '#27305300', 0];
-const night = ['#283a56', '#4a607d', '#3e516b', '#191b4972', 1];
+// The windows go dark. Cool ceiling light keeps the wood and monitors legible.
+const night = ['#19263e', '#324866', '#425471', '#41649632', 1];
 const sky = [
-  [5, night], [7, ['#e5c4a4', '#fff0d6', '#f4dcc1', '#ffbc731d', .18]],
+  [5, night], [7, ['#e5c4a4', '#fff0d6', '#f4dcc1', '#ffbc7316', .18]],
   [9, daylight], [16, daylight],
-  [18, ['#9e657d', '#e0a492', '#bd8293', '#ae473936', .62]], [20, night],
+  [18, ['#9e657d', '#e0a492', '#bd8293', '#b36e6920', .62]], [20, night],
 ];
 
 function mixColor(a, b, t) {
@@ -188,29 +191,69 @@ export function officeLight(date) {
   return { pane, glint, trim, shade, glow };
 }
 
-function officeLamp(ctx, x, y, glow) {
+function softLight(ctx, x, y, rx, ry, color, strength) {
+  if (!strength) return;
+  ctx.save();
+  ctx.globalAlpha = strength;
+  ctx.translate(x, y);
+  ctx.scale(1, ry / rx);
+  const falloff = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+  falloff.addColorStop(0, color);
+  falloff.addColorStop(.52, color + '80');
+  falloff.addColorStop(1, color + '00');
+  rect(ctx, -rx, -rx, rx * 2, rx * 2, falloff);
+  ctx.restore();
+}
+
+function floorLamp(ctx, x, y, glow) {
+  // Stepped linen shade, brass stem and a weighted foot.
+  shadow(ctx, x - 6, y - 1, 13, 6);
+  edge(ctx, x - 6, y - 3, 13, 6, '#624d50');
+  rect(ctx, x - 4, y - 2, 9, 2, '#bd9367');
+  rect(ctx, x - 1, y - 23, 3, 22, '#503943');
+  rect(ctx, x, y - 20, 1, 17, '#dfb87c');
+  rect(ctx, x - 2, y - 5, 5, 2, '#8e6050');
+  for (let row = 0; row < 3; row++) {
+    const w = 5 + row, top = y - 32 + row * 4;
+    rect(ctx, x - w, top, 2 * w + 1, 5, '#533f4a');
+    rect(ctx, x - w + 1, top + 1, 2 * w - 1, 4, '#ceb598');
+  }
+  rect(ctx, x - 4, y - 31, 8, 10, '#f2dfbd');
+  rect(ctx, x - 3, y - 30, 2, 8, '#fff0d3');
+  rect(ctx, x - 6, y - 20, 13, 1, '#805950');
   if (glow) {
     ctx.save();
     ctx.globalAlpha = glow;
-    for (const [radius, color] of [[37, '#ffc57d19'], [26, '#ffcb8026'], [16, '#ffd49a32']]) {
-      const cx = x + 7, cy = y + 9, r = radius;
-      shape(ctx, [[cx-r,cy], [cx-r*.75,cy-r*.54], [cx,cy-r*.74], [cx+r*.75,cy-r*.54],
-        [cx+r,cy], [cx+r*.75,cy+r*.54], [cx,cy+r*.74], [cx-r*.75,cy+r*.54]], color);
-    }
+    rect(ctx, x - 4, y - 31, 9, 9, '#ffda86');
+    rect(ctx, x - 5, y - 27, 11, 6, '#ffe7a0');
+    rect(ctx, x - 6, y - 23, 13, 3, '#fff6c1');
+    rect(ctx, x - 3, y - 29, 2, 8, '#fff7b5');
+    rect(ctx, x - 2, y - 19, 5, 1, '#ffda7e');
     ctx.restore();
   }
-  rect(ctx, x - 1, y + 9, 8, 2, '#4b3748');
-  rect(ctx, x + 1, y + 1, 2, 9, '#513948');
-  rect(ctx, x, y + 1, 5, 2, '#453246');
-  edge(ctx, x, y - 3, 7, 6, '#bb7655', '#53374a');
-  rect(ctx, x - 1, y + 1, 9, 2, '#774251');
-  if (glow) {
-    ctx.save();
-    ctx.globalAlpha = glow;
-    rect(ctx, x + 1, y - 2, 5, 3, '#ffc16d');
-    rect(ctx, x, y + 1, 7, 2, '#ffefad');
-    rect(ctx, x + 3, y + 3, 3, 1, '#fff0ca');
-    ctx.restore();
+}
+
+function roomLighting(ctx, layout, { glow }) {
+  const { nook, meeting, pantry } = layout;
+  const [col, row, width] = pantry;
+  softLight(ctx, (col + width / 2) * tile, row * tile + 8,
+    width * tile * .86, 35, '#f3fcff', .07 + .16 * glow);
+  // Cast the light into the room, stopping at the glass and outer walls.
+  for (const [room, direction] of [[nook, 1], [meeting, -1]]) {
+    const [x, y] = room.lamp;
+    const cx = x * tile + (room === nook ? 2 : tile - 2);
+    const cy = y * tile + (room === nook ? 10 : 1);
+    if (glow) {
+      ctx.save();
+      ctx.beginPath();
+      if (room === meeting) ctx.rect(room.x * tile + 11, room.y * tile + 9, room.w * tile - 20, room.h * tile - 18);
+      else ctx.rect(22, nook.partition[1] * tile - 18, 110, 108);
+      ctx.clip();
+      softLight(ctx, cx + direction * 9, cy - 3, 46, 28, '#ffbd59', .50 * glow);
+      softLight(ctx, cx, cy - 21, 21, 21, '#ffdf86', .36 * glow);
+      ctx.restore();
+    }
+    floorLamp(ctx, cx, cy, glow);
   }
 }
 
@@ -671,30 +714,141 @@ function loungePartition(ctx, layout) {
   edge(ctx, screen.x, screen.y, 72, 34, '#424450', '#34343e');
 }
 
-// Tiny forest broadcast. A fox on a moonlit ridge chases fireflies.
 function cartoonChannel(ctx, x, y, frame) {
-  rect(ctx, x, y, 66, 27, '#4b4576');
-  rect(ctx, x + 47, y + 3, 10, 10, '#ffe4a1');
-  rect(ctx, x + 46, y + 5, 12, 6, '#ffe4a1');
-  for (let i = 0; i < 10; i++) {
-    const col = x + (i * 13 + 80 - frame % 80) % 80 - 7;
-    if (col < x || col > x + 56) continue;
-    const h = 6 + (i * 11) % 9;
-    for (let w = 0; w < 5; w++) rect(ctx, col + 4 - w, y + 24 - h + w * 2, w * 2 + 1, h - w * 2, '#244458');
+  const beat = frame % 40;
+  const ink = '#30252c';
+  const cream = '#ffe3c9';
+  const gold = '#edaf17';
+  const look = beat >= 8 && beat < 25;
+  const cheer = beat >= 18 && beat < 26;
+  const finnY = y + (beat < 17 || beat > 21 ? 1 : 0);
+  const jakeY = y + (beat % 8 > 4 ? 1 : 0);
+
+  rect(ctx, x, y, 66, 27, '#fa8874');
+  rect(ctx, x + 3, y + 2, 26, 2, '#ffb28e');
+  rect(ctx, x + 1, y + 4, 19, 1, '#ffb28e');
+  rect(ctx, x + 51, y + 3, 13, 1, '#ffc49e');
+  rect(ctx, x + 45, y + 4, 19, 1, '#ffe2b7');
+  shape(ctx, [[x, y + 8], [x + 16, y + 7], [x + 39, y + 11], [x + 66, y + 9],
+    [x + 66, y + 20], [x, y + 18]], '#ffa988');
+  rect(ctx, x + 31, y + 14, 14, 1, '#ffcd9e');
+  rect(ctx, x + 32, y + 16, 29, 1, '#ffc38f');
+  rect(ctx, x, y + 18, 66, 9, '#f5c27e');
+  shape(ctx, [[x, y + 21], [x + 12, y + 19], [x + 32, y + 22], [x + 49, y + 19],
+    [x + 66, y + 20], [x + 66, y + 27], [x, y + 27]], '#969254');
+  rect(ctx, x, y + 24, 66, 3, '#8a7843');
+  rect(ctx, x + 33, y + 24, 2, 1, '#c4ae68');
+
+  // Pixel silhouettes stay crisp on the tiny TV. Draw the faces and arms
+  // separately so their timing can change without shifting the whole scene.
+  const colors = {
+    K: ink, W: '#fffefa', H: '#e1dfe0', P: cream, Q: '#f0b697',
+    L: '#a6ed6a', G: '#5dac27', B: '#049fd5', D: '#1873c4', J: gold, A: '#c98115',
+  };
+  function sprite(left, top, rows) {
+    rows.forEach((row, i) => {
+      for (let j = 0; j < row.length;) {
+        const color = colors[row[j]];
+        let end = j + 1;
+        while (row[end] === row[j]) end++;
+        if (color) rect(ctx, left + j, top + i, end - j, 1, color);
+        j = end;
+      }
+    });
   }
-  rect(ctx, x, y + 23, 66, 4, '#243a40');
-  const top = y + 14 + Math.round(2 * Math.sin(frame));
-  const orange = '#ef8b4b';
-  rect(ctx, x + 23, top + 2, 13, 6, orange);
-  rect(ctx, x + 30, top - 3, 9, 8, orange);
-  for (const ear of [30, 36]) rect(ctx, x + ear, top - 6, 3, 4, orange);
-  rect(ctx, x + 36, top - 1, 2, 2, '#2b243b');
-  rect(ctx, x + 33, top + 2, 8, 3, '#ffe9ca');
-  rect(ctx, x + 40, top + 1, 2, 2, '#2b243b');
-  rect(ctx, x + 15, top, 9, 5, orange);
-  rect(ctx, x + 12, top - 2, 5, 5, '#ffe9ca');
-  for (let i = 0; i < 4; i++) {
-    rect(ctx, x + 47 + i * 4, y + 13 + Math.round(Math.sin(frame * .6 + i) * 4), 2, 2, '#fff399');
+
+  // Finn's hood and pack.
+  sprite(x + 3, finnY + 1, [
+    '............KK.........KK...',
+    '...........KWWK.......KWWK..',
+    '...........KWWK.......KWWK..',
+    '..........KWWWKKKKKKKKWWWK..',
+    '..........KWWWWWWWWWWWWWWK..',
+    '..........KWWWWWWWWWWWWWWWK.',
+    '..........KWWWWPPPPPPPPPWWWK',
+    '..........KWWPPPPPPPPPPPPPWK',
+    '..........KWPPPPPPPPPPPPPPWK',
+    '..........KWPPPPPPPPPPPPPPWK',
+    '..........KWPPPPPPPPPPPPPPWK',
+    '..........KHWQPPPPPPPPPPQPHK',
+    '..........KHWPPPPPPPPPPPPPHK',
+    '.....KKKKKKKHWQPPPPPPPPQPHK.',
+    '...KKLLLLLGKHHWQQQQQQQHHHK..',
+    '..KLLLLLLGGKKHWWWWWWWWWKK...',
+    '.KLLLLLKKLLGGKKKKKKKKKKLLGK.',
+    '.KLLLLKBBKLLGGBBBBBBBBBGLGK.',
+    'KLLLLGKBBBKGGGBBBBBBBBBBGGK.',
+    'KLLLGGKBBBKGGKBBBBBBBBBBGBK.',
+    'KGGGGGKPPPKKKBBBBBBBBBBBBBK.',
+    'KGGGGGKPPPKBBBBBBBBBBBBBBBK.',
+    'KGGGGGKPPPKBBBBBBBBBBBBBBBK.',
+    'KGGGGGKPPPKBBBBBBBBBBBBBBBK.',
+    '.KGGGGKPPPKDDDDDDDDDDDDDDDK.',
+  ]);
+  if (finnY === y) sprite(x + 3, y + 26, ['..KKKKKPPPKDDDDDDDDDDDDDDDK.']);
+  const gaze = look ? 1 : 0;
+  for (const col of [17, 25]) {
+    rect(ctx, x + col + gaze, finnY + 10, beat === 7 ? 2 : 1, beat === 7 ? 1 : 2, ink);
+  }
+  rect(ctx, x + 19 + gaze, finnY + 13, 1, 1, ink);
+  rect(ctx, x + 22 + gaze, finnY + 13, 1, 1, ink);
+  rect(ctx, x + 20 + gaze, finnY + 14, 2, cheer ? 2 : 1, ink);
+
+  // Jake's face gets more of the frame so both jowls read at 1x.
+  sprite(x + 38, jakeY + 8, [
+    '..........KKKKKKK..........',
+    '.......KKKJJJJJJJKKK.......',
+    '.....KKJJJJJJJJJJJJJKK.....',
+    '....KJJJJJJJJJJJJJJJJJK....',
+    '...KJJJJJJJJJJJJJJJJJJJK...',
+    '..KJJJJJJJJJJJJJJJJJJJJJK..',
+    '..KJJJJJJJJJJJJJJJJJJJJJJK.',
+    '.KJJJJJJJJJJJJJJJJJJJJJAJK.',
+    '.KJJJJJJJJJJJJJJJJJJAJJAJK.',
+    '.KJJJJJJJJJJJJJJJJJJAJJAJJK',
+    '.KJJJJJJJJJJJJJJJJJJJAAJJJK',
+  ]);
+  rect(ctx, x + 39, jakeY + 19, 26, y + 8 - jakeY, ink);
+  rect(ctx, x + 40, jakeY + 19, 24, y + 8 - jakeY, gold);
+  for (const col of [38, 50]) {
+    const eye = x + col - gaze;
+    if (beat === 12 || beat === 29) rect(ctx, eye + 1, jakeY + 15, 6, 1, ink);
+    else sprite(eye, jakeY + 11, [
+      '..KKKK..', '.KWWWWK.', 'KWWWWWKK', 'KWWWWWKK',
+      'KWWWWWKK', 'KWWWWWKK', '.KWWWKK.', '..KKKK..',
+    ]);
+  }
+  sprite(x + 41, jakeY + 16, [
+    '....KKKKKKK....',
+    '..KKJJJJJJJKK..',
+    '.KJJJKKKKKJJJK.',
+    '.KJJJKKKKKJJJK.',
+    'KJJJJJKKKJJJJJK',
+    'KJJJJKJJJKJJJJK',
+    'KJJJJKAKAKJJJJK',
+    '.KJJKJJJJJKJJK.',
+    '..KK.......KK..',
+  ]);
+  if (cheer) rect(ctx, x + 48, jakeY + 23, 2, 1, '#f19277');
+
+  // Jake winds up with a stretchy paw wave. Finn meets it for a high five.
+  const wave = [0, 2, 4, 6, 4, 6, 7, 9, 11, 11, 10, 8, 5, 3, 1][beat - 8] ?? 0;
+  const high = [2, 4, 7, 10, 11, 11, 9, 7, 5, 2][beat - 12] ?? 0;
+  const pawX = x + 37 - Math.floor(wave / 3), pawY = y + 21 - wave;
+  shape(ctx, [[x + 41, y + 21], [x + 38, y + 24], [pawX, pawY + 4],
+    [pawX - 2, pawY + 1], [pawX, pawY], [pawX + 3, pawY + 1], [x + 41, y + 20]], ink);
+  shape(ctx, [[x + 40, y + 21], [x + 38, y + 23], [pawX, pawY + 3],
+    [pawX - 1, pawY + 1], [pawX + 2, pawY + 1], [x + 40, y + 20]], gold);
+  if (!wave) sprite(x + 34, y + 20, ['.KKK...', 'KJMMK..', 'KJJJJKK', '.KJJJJJ', '..KKKKK']);
+  const handX = x + 29 + Math.floor(high / 4), handY = y + 21 - high;
+  shape(ctx, [[x + 28, y + 18], [x + 31, y + 18], [handX + 3, handY],
+    [handX + 4, handY + 2], [x + 30, y + 25], [x + 28, y + 25]], ink);
+  shape(ctx, [[x + 29, y + 19], [x + 31, y + 19], [handX + 2, handY + 1],
+    [handX + 3, handY + 2], [x + 30, y + 24], [x + 29, y + 24]], cream);
+  if (beat === 16 || beat === 17) {
+    rect(ctx, x + 34, y + 6, 2, 5, '#fff5b4');
+    rect(ctx, x + 32, y + 7, 6, 2, '#fff5b4');
+    rect(ctx, x + 39, y + 5, 1, 2, '#fff5b4');
   }
 }
 
@@ -2031,7 +2185,9 @@ export class OfficeArt {
     const minute = Math.floor(now / 60000);
     if (this.minute !== minute) {
       this.minute = minute;
-      this.light = officeLight(new Date(now));
+      const local = new Date(now);
+      this.light = officeLight(local);
+      this.season = officeSeason(local);
     }
     const light = this.light;
     officeWindows(ctx, layout, light);
@@ -2049,14 +2205,10 @@ export class OfficeArt {
     const visitor = encounter?.id && motion.actors.get(encounter.id);
     drawAquarium(ctx, tankX * tile, tankY * tile, clock, encounter?.kind ?? 'swim', encounter?.age ?? 0);
     frontDoor(ctx, layout, motion.frontDoor);
+    drawSeason(ctx, layout, this.season, clock * 1000);
     // Shade the floor and furniture, keeping people, labels and speech legible.
     rect(ctx, 0, 0, layout.cols * tile, layout.rows * tile, light.shade);
-    officeLamp(ctx, layout.chiefDesk[0] * tile + 23, layout.chiefDesk[1] * tile - 5, light.glow);
-    for (const actor of actors) {
-      if (actor.leaving) continue;
-      const d = layout.desks[actor.person.seat];
-      officeLamp(ctx, d.x * tile + 3, d.y * tile + 1, light.glow);
-    }
+    roomLighting(ctx, layout, light);
     const boosted = actors.find(actor => !actor.leaving && !actor.person.handoff &&
       actor.person.status === 'idle' && motion.hasCoffeeBoost(actor));
     const showMotion = visible && !motion.reduced;

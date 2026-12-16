@@ -73,7 +73,7 @@ em { color: var(--accent); }
 .floor {
   display: block; width: 100%; height: auto; border: 4px solid var(--ink);
   border-radius: 5px; box-shadow: 0 -3px #a67268, 0 3px #fff2c6;
-  image-rendering: pixelated; background: #d7ac85;
+  background: #d7ac85;
 }
 .chin {
   display: flex; align-items: center; justify-content: space-between;

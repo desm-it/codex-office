@@ -1,4 +1,4 @@
-import { onboardingTravel, paceLevel, printTravel, reviewTravel } from './game-model.mjs';
+import { onboardingTravel, paceLevel, printTravel, reviewTravel, reviewedDeployment } from './game-model.mjs';
 import { isVerdict } from './speech.mjs';
 
 const text = (value, limit = 400) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
@@ -38,6 +38,7 @@ function normalize(agent) {
     turnId: agent.turnId, assignmentId: agent.assignmentId, startedAt: agent.startedAt,
     lastVerdict: agent.lastVerdict, warning: agent.warning, usefulness: agent.usefulness, reviewCount: agent.reviewCount,
     peerAverage: agent.peerAverage, mood: agent.mood, checkInCount: agent.checkInCount,
+    performanceMood: agent.performanceMood, cheeredUntil: Number.isFinite(agent.cheeredUntil) ? agent.cheeredUntil : null,
     status: status === 'working' ? 'working' : 'idle', result: status,
     preview: preview(agent.preview) ?? {
       kind, content: detail || task || 'Waiting for an assignment.',
@@ -175,6 +176,14 @@ export class FloorFeed {
       next.set(id, person);
     }
     this.people = next;
+    // The launcher reports a completed release explicitly. A grade, task
+    // completion or terminal message alone is never a deployment signal.
+    const report = state.deployment;
+    const deployments = [];
+    if (reviewedDeployment(next.get(report?.employeeId), report)) {
+      const { id, employeeId, turnId, at } = report;
+      deployments.push({ id, employeeId, turnId, at });
+    }
     const employees = ordered.sort((a, b) => (a.seat ?? 99) - (b.seat ?? 99));
     const active = Boolean(state.active || (!state.checkIn && employees.some(working)));
     const tasks = employees.map(p => {
@@ -185,7 +194,8 @@ export class FloorFeed {
     });
     return {
       serverNow: now, activeId: active ? state.session : null, employees, activity, reviewVisit, speech,
-      usage: state.usage ?? null, checkIn: state.checkIn ?? null, reviewError: state.reviewError,
+      usage: state.usage ?? null, checkIn: state.checkIn ? { ...state.checkIn, dismiss: false } : null,
+      deployments, reviewError: state.reviewError,
       preview: preview(state.preview),
       project: text(state.project, 120) || 'Local project', tokens: tokens(state.tokens), detail: text(state.detail, 8000),
       checklist: { title: text(state.task, 2000) || (active ? 'Current assignment' : 'Ready for a task'),
