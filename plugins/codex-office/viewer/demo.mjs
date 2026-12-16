@@ -21,7 +21,10 @@ const desks = [
 // the local feed. The normal printer, desk and office queues draw every scene.
 const scores = [8, 6, 5, 6, 7, 4, 6, 6];
 const initialTokens = [3840, 2620, 1720, 1940, 4130, 1180, 2240, 1360];
-const cycle = 84_000;
+// Start with an assignment deck and a design handoff. The work sequence
+// begins once the team has time to walk back from the conference room.
+export const kickoffDuration = 32_000;
+export const cycle = kickoffDuration + 84_000;
 const warning = {
   level: 'warning',
   reason: 'The last train alert is missing a platform.',
@@ -80,9 +83,11 @@ function editor(t, round) {
 }
 
 export function example(elapsed, now = Date.now()) {
-  const t = elapsed % cycle;
-  const start = now - t;
+  const scene = elapsed % cycle;
+  const t = Math.max(0, scene - kickoffDuration);
+  const start = now - scene + kickoffDuration;
   const round = Math.floor(elapsed / cycle);
+  const turnId = 'river-' + (start - kickoffDuration);
   const agents = desks.map(([name, role, tier, task, detail], i) => ({
     id: 'rail-' + name, name, role, tier, task, detail,
     status: name === 'Bo' ? 'complete' : 'working',
@@ -90,9 +95,11 @@ export function example(elapsed, now = Date.now()) {
     usefulness: scores[i], reviewCount: 4, checkInCount: 0,
   }));
   const [juno, aya, kit, pip, theo, remy, bo, zoe] = agents;
+  const participants = agents.filter(p => p.status === 'working').map(p => p.id);
+  for (const p of [juno, aya]) p.turnId = round + '-' + p.id;
   juno.preview = editor(t, round);
   juno.detail = juno.preview.mode === 'read' ? 'Reading the route map' : 'Editing the route map';
-  const revision = t >= 42_400 ? t - 42_400 : t;
+  const revision = t >= 42_400 ? t - 42_400 : scene;
   aya.stage = revision < 4800 ? 0 : revision < 9600 ? 1 : 2;
   pip.stage = 2;
   function assign(person, task) {
@@ -109,7 +116,8 @@ export function example(elapsed, now = Date.now()) {
     };
   }
 
-  let detail = 'Planning live departures';
+  let detail = scene < 25_600 ? 'Plan the station map and departures' :
+    scene < kickoffDuration ? 'Pass the station artwork to Juno' : 'Planning live departures';
   if (t >= 4000) {
     detail = 'Checking the last train';
     assign(kit, 'Check the last train');
@@ -205,8 +213,22 @@ export function example(elapsed, now = Date.now()) {
   } : {
     kind: 'text', mode: 'read', title: 'Passenger alert', content: remy.detail,
   };
+  const handoffs = [];
+  if (scene >= 25_600 && t < 25_600) {
+    handoffs.push({
+      id: turnId + '-sign', at: start - 6400, source: 'handoff', kind: 'design',
+      fromId: aya.id, fromTurnId: aya.turnId, toId: juno.id, toTurnId: juno.turnId, label: 'River Line station artwork',
+    });
+    // Contrast a confirmed deliverable with a message. The latter only has
+    // endpoints, even in the fictional office.
+    if (scene >= kickoffDuration) handoffs.push({
+      id: turnId + '-note', at: start, source: 'message', kind: 'report', fromId: theo.id, toId: juno.id,
+    });
+  }
   return {
     session: 'demo', project: 'River Line', task: 'Plan a train journey', active: !checkIn,
+    turnId, handoffs,
+    kickoff: scene < kickoffDuration ? { id: turnId, at: start - kickoffDuration, participants } : null,
     tokens: 25_430 + agents.reduce((sum, p, i) => sum + p.tokens - initialTokens[i], 0),
     usage: { usedPercent: 36 + Math.floor(t / 16_000), windowDurationMins: 300,
       resetsAt: Math.floor((now - elapsed) / 1000) + 10800 },

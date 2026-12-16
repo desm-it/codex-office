@@ -25,6 +25,20 @@ sh "/absolute/path/to/open.sh" brief 'Fix the navigation' 'Maya|Designer|Review 
 
 This updates labels in memory. It never creates an agent. Check the visible count in the reply before saying the team is on the floor. If a name is missing, verify the spelling against the app's Subagents list and retry the brief once after a few seconds. If still missing, report that the viewer has yet to confirm the hire. Do not spawn a duplicate. The viewer follows actual starts, updates and completions automatically. Review the work before reporting success. An animation does not establish approval or deployment. If the app cannot spawn subagents, report this and leave the office empty.
 
+## Brainstorm and share work
+
+When two or more native agents start together on one prompt, start with a short brainstorm. Give each person the shared goal, their part and any actual dependencies. Ask for a concrete idea or decision that helps the team, then let independent work continue in parallel. Use the brief above promptly. Its short title and assignments become the slides in the meeting room. The viewer invites only teammates with recorded starts on this prompt. It also recognizes returning agents. There is no separate meeting command. Never start extra workers for the animation.
+
+When one worker needs another's findings, ask them to share the relevant result directly using native agent messaging where possible. The office can show a message passing between desks when the local session records that exchange. It doesn't read the message to guess what was sent.
+
+When you relay a real work product yourself, give the receiving agent the actual result or file reference through Codex first. Once delivered, report the handoff once while the recipient is working. Use the same project and chat, the two real employee names, one of `code`, `design`, `report` and a short public label (up to 80 characters). For example, after passing Maya's station sign to Sam:
+
+```sh
+sh "/absolute/path/to/open.sh" handoff Maya Sam design 'Station sign'
+```
+
+This command only animates an exchange. It cannot deliver work or contact agents. Skip it for direct peer messages already on screen, planned dependencies, parallel edits to the same file, and unconfirmed transfers. Keep code, prompts, credentials, private paths and message contents out of labels.
+
 ## Show work as it happens
 
 The local viewer picks up successful patches, recognizable project file reads, selected test and build diagnostics, image writes and supported image generation results. It animates real excerpts when the app records each operation. Keep normal work in the native tools. Use clear file paths and focused reads when practical. Never manufacture activity, copy secrets to a preview or present a replay as live keystrokes.

@@ -1,6 +1,6 @@
 import { OfficeGame } from './game.mjs';
 import { headshot } from './game-art.mjs';
-import { CrewCards, codexProfile, renderPreview, clearPreview } from './crew.mjs';
+import { CrewCards, codexProfile, renderPreview, clearPreview, meetingSlide } from './crew.mjs';
 import { FloorFeed } from './feed.mjs';
 
 const $ = id => document.getElementById(id);
@@ -11,7 +11,12 @@ const expanded = { surface: $('detail-preview'), expanded: true };
 const crew = new CrewCards($('crew-grid'), { openDesk, floor: document.querySelector('.game') });
 const game = new OfficeGame({
   map: $('scene'), canvas: $('office-map'), hotspots: $('hotspots'),
-  onMotion: motion => crew.motion(motion), openDesk,
+  onMotion(motion) {
+    crew.motion(motion);
+    if (dialog.open && selected === 'codex' &&
+        (motion.meetingLine?.index ?? null) !== expanded.slideIndex) updateDesk();
+  },
+  openDesk,
 });
 const numbers = new Intl.NumberFormat('en');
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -82,9 +87,10 @@ function updateDesk() {
   const amount = lead ? current.tokens : person.tokens;
   info.append(heading, element('p', person.role + (amount == null ? '' : ' · ' + numbers.format(amount) + ' tokens')));
   $('detail-identity').replaceChildren(headshot(person), info);
-  const title = lead ? current.checklist.title : person.task;
-  const display = lead ? current.preview : person.preview;
-  const label = display?.title || '';
+  const display = lead ? meetingSlide(game.motion) ?? current.preview : person.preview;
+  expanded.slideIndex = game.motion.meetingLine?.index ?? null;
+  const title = display?.slide ? 'Team brainstorm' : lead ? current.checklist.title : person.task;
+  const label = display?.slide?.index === 0 ? '' : display?.title || '';
   $('detail-assignment').replaceChildren(element('h3', title), element('p', label));
   expanded.surface.hidden = !display;
   if (display) renderPreview(expanded, person, game.motion, display);
@@ -119,7 +125,8 @@ async function poll() {
   try {
     const motion = game.motion;
     const busy = document.hidden || feed.deliveries.size || motion.escort || motion.arrivalQueue.length ||
-      motion.visit || motion.queue.length || motion.reviewVisit || motion.verdictPending || motion.deployment;
+      motion.visit || motion.queue.length || motion.reviewVisit || motion.verdictPending || motion.deployment ||
+      motion.meeting || motion.pendingMeeting || motion.transferTask;
     const response = await fetch('./state.json?floor=' + (busy ? 'busy' : 'ready'), {
       cache: 'no-store', signal: AbortSignal.timeout(5000),
     });

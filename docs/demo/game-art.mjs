@@ -1,4 +1,4 @@
-import { aquarium, checkInChair, atOwnDesk, avatarSeed, personality, codexPace, printerFrame, tile, validPace, workSpeed } from './game-model.mjs';
+import { aquarium, checkInChair, atOwnDesk, slideHeading, avatarSeed, personality, codexPace, printerFrame, tile, validPace, workSpeed } from './game-model.mjs';
 import { isVerdict, roleMark, speechLines, verdicts } from './speech.mjs';
 import { typingHabits } from './typing.mjs';
 import { officeSeason } from './calendar.mjs';
@@ -46,11 +46,11 @@ function shadow(ctx, x, y, w, h) {
   rect(ctx, x + 2, y, w - 4, h, '#59384436');
   rect(ctx, x, y + 2, w, h - 4, '#59384436');
 }
-function print(ctx, value, x, y, color, px = 7) {
+function print(ctx, value, x, y, color, px = 7, maxWidth) {
   ctx.font = `bold ${px}px monospace`;
   ctx.textBaseline = 'top';
   ctx.fillStyle = color;
-  ctx.fillText(value, Math.round(x), Math.round(y));
+  ctx.fillText(value, Math.round(x), Math.round(y), maxWidth);
 }
 function random(x, y, salt = 0) {
   return ((Math.imul(x + 97, 17431) ^ Math.imul(y + 83, 94693) ^ Math.imul(salt, 11519)) >>> 5) % 97;
@@ -1021,6 +1021,11 @@ function conferenceRoom(ctx, { meeting: room, compact }) {
   }
 }
 
+function compactLabel(text, limit) {
+  const characters = Array.from(text);
+  return characters.length <= limit ? text : characters.slice(0, limit - 1).join('').trimEnd() + '…';
+}
+
 function presentation(ctx, motion) {
   const room = motion.layout.meeting;
   if (!room) return;
@@ -1040,30 +1045,23 @@ function presentation(ctx, motion) {
   rect(ctx, x + 2, y + 2, 54, 4, accent);
   rect(ctx, x + 4, y + 8, 15, 15, accent);
   print(ctx, 'P', x + 8, y + 9, '#fff6db', 11);
-  if (i % 3 === 0) {
-    print(ctx, motion.meeting.kind === 'brainstorm' ? 'IDEAS' : 'TEAM', x + 23, y + 9, ink, 8);
-    rect(ctx, x + 23, y + 19, 26, 2, accent);
-  } else if (i % 3 === 1) {
-    for (const [j, height] of [5, 10, 7, 14].entries()) rect(ctx, x + 23 + j * 7, y + 23 - height, 5, height, j === 3 ? '#dc8457' : accent);
-  } else {
-    for (let j = 0; j < 3; j++) {
-      rect(ctx, x + 23, y + 9 + j * 5, 3, 3, accent);
-      rect(ctx, x + 29, y + 9 + j * 5, 22 - j * 4, 2, '#8e7582');
-    }
-  }
-  rect(ctx, x + 2, y + 26, Math.ceil(54 * (i + 1) / motion.meeting.lines.length), 2, accent);
+  const heading = motion.meetingLine?.actorIds
+    ? slideHeading(motion).split(' + ').map(name => Array.from(name)[0]).join(' + ')
+    : motion.meetingLine ? slideHeading(motion) : 'Team';
+  print(ctx, compactLabel(heading, 7), x + 22, y + 8, ink, 7, 32);
+  const page = motion.meetingLine ? (i + 1) + ' / ' + motion.meeting.lines.length : motion.meeting.attendees.length + ' + 1';
+  print(ctx, page, x + 22, y + 17, accent, 7);
+  if (motion.meetingLine) rect(ctx, x + 2, y + 26, Math.ceil(54 * (i + 1) / motion.meeting.lines.length), 2, accent);
 }
 
 function meetingDialogue(ctx, motion, labels) {
   const { meetingLine: line, layout } = motion;
-  const speaker = labels.find(([actor]) => actor.id === line.actorId);
-  if (!speaker) return;
-  const [actor, [px, py]] = speaker;
+  const owners = line.actorIds ?? [line.actorId];
   const room = layout.meeting;
   const w = layout.compact ? 184 : 192;
   const x = layout.compact ? (room.x + room.w) * tile - w : room.x * tile - w - 5;
-  const rows = [];
-  let words = Array.from(line.text.replace(/\s+/g, ' '));
+  const rows = line.actorIds ? line.text.split(' / ') : [];
+  const words = rows.length ? [] : Array.from(line.text.replace(/\s+/g, ' '));
   while (words.length && rows.length < 4) {
     let n = Math.min(27, words.length);
     if (n < words.length) {
@@ -1073,24 +1071,27 @@ function meetingDialogue(ctx, motion, labels) {
     rows.push(words.splice(0, n).join('').trim());
     if (words[0] === ' ') words.shift();
   }
+  if (words.length) rows[rows.length - 1] = compactLabel(rows.at(-1) + '…', 27);
   const h = 21 + rows.length * 12;
   const y = layout.compact ? room.y * tile - h - 15 : room.door[1] * tile + 8 - Math.floor(h / 2);
   const accent = ['#b64832', '#306d67', '#75476d'][line.index % 3];
   shadow(ctx, x + 1, y + 3, w, h);
   edge(ctx, x, y, w, h, '#fff3d9', '#543b50');
   rect(ctx, x + 1, y + 1, w - 2, 14, accent);
-  print(ctx, actor.person.name.slice(0, 20), x + 6, y + 3, '#fff8dd', 10);
+  print(ctx, compactLabel(slideHeading(motion), 22), x + 6, y + 3, '#fff8dd', 10, w - 40);
   print(ctx, (line.index + 1) + '/' + motion.meeting.lines.length, x + w - 31, y + 4, '#fff2d6', 8);
-  rows.forEach((text, i) => print(ctx, text, x + 6, y + 17 + i * 12, ink, 10));
+  rows.forEach((text, i) => print(ctx, text, x + 6, y + 17 + i * 12, ink, 10, w - 12));
   if (!layout.compact) {
     shape(ctx, [[x+w-1,y+23],[x+w+6,y+28],[x+w-1,y+33]], '#543b50');
     shape(ctx, [[x+w-2,y+24],[x+w+4,y+28],[x+w-2,y+32]], '#fff3d9');
   }
-  // Keep the speaker marker off the slide even at the compact table.
-  const below = actor.direction === 'north';
-  const base = py + (below ? 17 : -23), tip = base + (below ? -6 : 6);
-  shape(ctx, [[px-6,base],[px+6,base],[px,tip]], ink);
-  shape(ctx, [[px-4,base],[px+4,base],[px,tip+(below ? 2 : -2)]], '#ffcb5b');
+  for (const [actor, [px, py]] of labels) {
+    if (!owners.includes(actor.id)) continue;
+    const below = actor.direction === 'north';
+    const base = py + (below ? 17 : -23), tip = base + (below ? -6 : 6);
+    shape(ctx, [[px-6,base],[px+6,base],[px,tip]], ink);
+    shape(ctx, [[px-4,base],[px+4,base],[px,tip+(below ? 2 : -2)]], '#ffcb5b');
+  }
 }
 
 function storage(ctx, layout) {
@@ -1346,8 +1347,16 @@ function drawTransferredFolder(ctx, motion) {
   const toY = recipient.y * tile + (recipient.direction === 'north' ? 3 : 8);
   const x = fromX + (toX - fromX) * reach - 5;
   const y = fromY + (toY - fromY) * reach - (motion.reduced ? 0 : Math.sin(Math.PI * reach) * 4);
-  const color = { design: '#e5a56f', code: '#74bbad', report: '#94a1ce' }[transfer.kind];
   const ink = '#694d64';
+  if (transfer.source === 'message') {
+    // A native conversation only exposes its endpoints. No text or work product is inferred.
+    edge(ctx, x - 1, y - 1, 13, 9, '#f8d994', ink);
+    shape(ctx, [[x,y],[x+11,y],[x+5,y+5]], '#99505b');
+    shape(ctx, [[x,y],[x+11,y],[x+5,y+4]], '#fff3d4');
+    rect(ctx, x + 4, y + 3, 3, 3, '#ba5441');
+    return;
+  }
+  const color = { design: '#e5a56f', code: '#74bbad', report: '#94a1ce' }[transfer.kind];
   edge(ctx, x + 1, y - 2, 6, 6, '#fff3d4', ink);
   edge(ctx, x, y + 1, 11, 7, color, ink);
   rect(ctx, x + 2, y + 2, 7, 1, '#fff0d3');
@@ -1362,6 +1371,24 @@ function drawTransferredFolder(ctx, motion) {
     rect(ctx, x + 4, y + 5, 1, 1, ink);
     rect(ctx, x + 5, y + 4, 3, 1, ink);
   }
+}
+
+function transferCaption(ctx, motion) {
+  const { fromId, toId, source, label } = motion.transfer;
+  const sender = motion.actors.get(fromId), recipient = motion.actors.get(toId);
+  const title = (source === 'message' ? 'Message' : 'Folder') + ' · ' +
+    compactLabel(sender.person.name, 9) + ' → ' + compactLabel(recipient.person.name, 9);
+  const detail = label && compactLabel(label, 30);
+  ctx.font = 'bold 9px monospace';
+  const w = Math.ceil(Math.max(ctx.measureText(title).width, ctx.measureText(detail).width)) + 14;
+  const x = Math.round(Math.max(4, Math.min(motion.layout.cols * tile - w - 4,
+    (recipient.x + 1.5) * tile - w / 2)));
+  const y = Math.round(recipient.y * tile + 20);
+  shadow(ctx, x + 1, y + 2, w, detail ? 29 : 16);
+  edge(ctx, x, y, w, detail ? 29 : 16, '#fff3d9', ink);
+  rect(ctx, x + 1, y + 1, w - 2, 14, source === 'message' ? '#774868' : '#306d67');
+  print(ctx, title, x + 7, y + 3, '#fff8dd', 9);
+  if (detail) print(ctx, detail, x + 7, y + 16, ink, 9);
 }
 
 // Alternate hands at 3 to 4.5 presses per second, independently of monitor speed.
@@ -2261,6 +2288,10 @@ export class OfficeArt {
     }
     if (visible && motion.meetingLine && !payLine) {
       meetingDialogue(ctx, motion, labels);
+      return;
+    }
+    if (visible && motion.transfer?.phase === 'pass' && !payLine && !motion.reviewVisit) {
+      transferCaption(ctx, motion);
       return;
     }
     if (!speakers.size && !chat) return;

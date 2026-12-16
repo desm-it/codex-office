@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { example } from '../plugins/codex-office/viewer/demo.mjs';
+import { example, cycle, kickoffDuration } from '../plugins/codex-office/viewer/demo.mjs';
 import { FloorFeed } from '../plugins/codex-office/viewer/feed.mjs';
 import { OfficeMotion } from '../plugins/codex-office/viewer/game-model.mjs';
 import { typingText } from '../plugins/codex-office/viewer/typing.mjs';
 
 const origin = 1_800_000_000_000;
-const frame = ms => example(ms, origin + ms);
+const scene = ms => example(ms, origin + ms);
+const frame = ms => scene(kickoffDuration + ms);
 
 test('Juno reads a complete file then types only the added lines throughout the demo', () => {
   const feed = new FloorFeed();
@@ -37,7 +38,7 @@ test('Juno reads a complete file then types only the added lines throughout the 
 
 test('design stages, terminal updates and document edits have separate timelines', () => {
   const agent = (ms, name) => frame(ms).agents.find(p => p.name === name);
-  for (const ms of [0, 42_400]) {
+  for (const ms of [-kickoffDuration, 42_400]) {
     assert.equal(agent(ms, 'Aya').stage, 0);
     assert.equal(agent(ms + 4800, 'Aya').stage, 1);
     assert.equal(agent(ms + 9600, 'Aya').stage, 2);
@@ -98,20 +99,38 @@ for (const compact of [false, true]) {
     const feed = new FloorFeed();
     const motion = new OfficeMotion(compact);
     // Exercise two loops without resetting the feed, speech queue or game.
-    for (let base = 0; base < 168_000; base += 84_000) {
+    for (let base = 0; base < 2 * cycle; base += cycle) {
       const printed = [], reviews = [], dialogue = new Set(), briefs = new Set(), usb = new Set();
+      const slides = new Set(), handoff = new Set(), envelope = new Set();
       let previousCue, previousPrint;
-      for (let t = base; t < base + 84_000; t += 25) {
+      for (let t = base; t < base + cycle; t += 25) {
         const now = origin + t;
         if (t % 800 === 0) {
-          const snapshot = feed.read(frame(t), now);
+          const snapshot = feed.read(scene(t), now);
           motion.sync(snapshot, snapshot.employees);
         }
         motion.tick(.025, now);
+        if (motion.meetingLine) {
+          assert.equal(motion.meeting.attendees.length, 7);
+          assert.ok(!motion.meeting.attendees.includes('rail-Bo'));
+          slides.add(motion.meetingLine.index);
+        }
+        if (motion.transfer?.source === 'message') {
+          assert.ok(handoff.has('return'));
+          assert.equal(motion.transfer.fromId, 'rail-Theo');
+          assert.equal(motion.transfer.toId, 'rail-Juno');
+          assert.equal(motion.transfer.label, '');
+          envelope.add(motion.transfer.phase);
+        } else if (motion.transfer) {
+          assert.equal(motion.transfer.fromId, 'rail-Aya');
+          assert.equal(motion.transfer.toId, 'rail-Juno');
+          assert.equal(motion.transfer.kind, 'design');
+          handoff.add(motion.transfer.phase);
+        }
         if (motion.deployment) {
           assert.equal(motion.deployment.employeeId, 'rail-Kit');
           assert.ok(reviews.some(([id]) => id === 'rail-Kit'));
-          if (base === 0) assert.ok(t < 41_600, 'Finish the opening rack trip before the check-in');
+          if (base === 0) assert.ok(t < kickoffDuration + 41_600, 'Finish the opening rack trip before the check-in');
           usb.add(motion.deployment.phase);
         }
         const printer = [...motion.actors.values()].find(a => a.action === 'printing')?.id;
@@ -133,6 +152,9 @@ for (const compact of [false, true]) {
           dialogue.add(motion.checkInLine.id);
         }
       }
+      assert.deepEqual([...slides], [0,1,2,3,4]);
+      assert.deepEqual([...handoff], ['collect','carry','pass','return']);
+      assert.deepEqual([...envelope], ['collect','carry','pass','return']);
       assert.ok(briefs.has('Pin platform numbers'));
       assert.deepEqual([...usb], ['pickup', 'carry', 'insert', 'deploy', 'success', 'return']);
       assert.ok(briefs.has('Add the platform'));

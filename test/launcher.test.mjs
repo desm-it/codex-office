@@ -11,10 +11,11 @@ import { promisify } from 'node:util';
 const launcher = fileURLToPath(new URL('../plugins/codex-office/office.mjs', import.meta.url));
 const run = promisify(execFile);
 
-function chat(home, project, name, extra = []) {
+function chat(home, project, name, extra = [], teammate) {
   const cwd = join(home, project);
   const thread = randomUUID();
   const child = randomUUID();
+  const peer = randomUUID();
   const env = { HOME: home, USERPROFILE: home, CODEX_HOME: join(home, 'lab'), CODEX_THREAD_ID: thread };
   const timestamp = new Date().toISOString();
   const folder = join(env.CODEX_HOME, 'sessions', ...timestamp.slice(0, 10).split('-'));
@@ -31,13 +32,55 @@ function chat(home, project, name, extra = []) {
     { type: 'task_started' },
     { type: 'item_completed', thread_id: thread,
       item: { type: 'SubAgentActivity', kind: 'started', agent_thread_id: child, agent_path } },
+    ...(teammate ? [{ type:'item_completed', thread_id:thread,
+      item:{type:'SubAgentActivity',kind:'started',agent_thread_id:peer,agent_path:'/root/' + teammate} }] : []),
   ]);
   write(child, { parent_thread_id: thread, thread_source: 'subagent', agent_path }, [{ type: 'task_started' }, ...extra]);
+  if (teammate) write(peer, {parent_thread_id:thread, thread_source:'subagent', agent_path:'/root/' + teammate},
+    [{type:'task_started'}]);
   return async (...args) => {
     const { stdout } = await run(process.execPath, [launcher, ...args], { cwd, env, timeout: 15_000 });
     return stdout.trim();
   };
 }
+
+test('a brief labels the real kickoff and handoffs bind two visible assignments without sending work', async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'office-collab-')));
+  const office = chat(home, 'Team', 'maya', [{type:'task_complete'}], 'sam');
+  const other = chat(home, 'Solo', 'sam');
+  try {
+    const url = await office('open'), solo = await other('open');
+    await office('brief', 'Map the line', 'Maya|Designer|Draw a station', 'Sam|Engineer|Place the sign',
+      'Ghost|Writer|No such employee');
+    const {agents, kickoff, turnId, handoffs} = await state(url);
+    assert.equal(kickoff.id, turnId);
+    assert.equal(kickoff.title, 'Map the line');
+    assert.deepEqual(new Set(kickoff.participants), new Set(agents.map(a => a.id)));
+    assert.equal(kickoff.participants.length, 2);
+    assert.deepEqual(handoffs, []);
+    const args = ['handoff','Maya','Sam','design','Station sign'];
+    assert.equal((await request(url + 'handoff',{method:'POST',body:JSON.stringify(args.slice(1))})).status,405);
+    await assert.rejects(office('handoff','Maya','Ghost','design','Map'),/two distinct/);
+    await assert.rejects(office('handoff','Sam','Sam','report','Map'),/two distinct/);
+    await assert.rejects(office('handoff','Sam','Maya','code','Map'),/must be working/);
+    await assert.rejects(office('handoff','Maya','Sam','unknown','Map'),/Use handoff/);
+    await assert.rejects(office('handoff','Maya','Sam','design',''),/Use handoff/);
+    assert.match(await office(...args),/Recorded/);
+    assert.match(await office(...args),/already recorded/);
+    const updated = await state(url);
+    assert.equal(updated.handoffs.length,1);
+    const [event] = updated.handoffs;
+    const from = agents.find(a => a.name === 'Maya'), to = agents.find(a => a.name === 'Sam');
+    assert.deepEqual(event,{id:event.id,at:event.at,fromId:from.id,toId:to.id,fromTurnId:from.turnId,
+      toTurnId:to.turnId,kind:'design',source:'handoff',label:'Station sign'});
+    assert.deepEqual(updated.agents, agents);
+    assert.deepEqual((await state(solo)).handoffs, []);
+    assert.equal((await state(solo)).kickoff, null);
+  } finally {
+    await Promise.allSettled([office('stop'), other('stop')]);
+    rmSync(home, {recursive:true,force:true});
+  }
+});
 
 const request = (url, options) => fetch(url, { signal: AbortSignal.timeout(3000), redirect: 'error', ...options });
 async function state(url) {

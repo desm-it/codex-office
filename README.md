@@ -5,39 +5,39 @@
 <p align="center"><b>Watch your Codex subagents at work beside your chat.</b></p>
 <p align="center">
   <a href="https://desm-it.github.io/codex-office/">Website</a> ·
-  <a href="https://desm-it.github.io/codex-office/demo/?v=0.1.4">Try the live demo</a> ·
+  <a href="https://desm-it.github.io/codex-office/demo/?v=0.1.5">Try the live demo</a> ·
   <a href="#install">Install</a> ·
-  <a href="https://github.com/desm-it/codex-office/releases/latest?source=office-014">Releases</a>
+  <a href="https://github.com/desm-it/codex-office/releases/latest?source=office-015">Releases</a>
 </p>
 
-[![Click for demo — some of the River Line team are at work while others take a break](docs/images/overview-demo.png)](https://desm-it.github.io/codex-office/demo/?v=0.1.4)
+[![Click for demo — some of the River Line team are at work while others take a break](docs/images/overview-demo.png)](https://desm-it.github.io/codex-office/demo/?v=0.1.5)
 
 Give Codex a task in chat and ask it to split the work. The same subagents you see in the app walk into the office, take a desk and get to work. Open a desk to see the file an agent is reading, the code they just changed or the latest draft of a design.
 
 **One local chat per office.** Each office seats Codex and up to eight native subagents. Open another project or conversation without moving the first crew. Look out for the cat and the goldfish.
 
-**New in v0.1.4** · Watch Kit [take a USB stick to the rack](#the-usb-trip), catch a [pep talk](#performance-reviews) in the corner office and see the decorations change with the seasons. [Update an existing office](#update).
+**New in v0.1.5** · [Meetings and handoffs](#meetings-and-handoffs) bring the team to the conference table. Watch Codex present the assignments, then follow a design folder from one desk to another. [Update an existing office](#update).
 
 ## Install
 
 **macOS preview** · Local Codex project chat · No separate Codex CLI, API key, npm install or login service.
 
-Paste this into the Codex app to install the [latest stable release](https://github.com/desm-it/codex-office/releases/latest?source=office-014). Review the files and approve installation if prompted.
+Paste this into the Codex app to install the [latest stable release](https://github.com/desm-it/codex-office/releases/latest?source=office-015). Review the files and approve installation if prompted.
 
 ```text
-Install the codex-office skill from https://github.com/desm-it/codex-office/releases/latest/download/codex-office.zip?source=office-014 into ~/.agents/skills/codex-office. Verify the ZIP against https://github.com/desm-it/codex-office/releases/latest/download/SHA256SUMS?source=office-014 and inspect the skill before installing. Keep my projects unchanged.
+Install the codex-office skill from https://github.com/desm-it/codex-office/releases/latest/download/codex-office.zip?source=office-015 into ~/.agents/skills/codex-office. Verify the ZIP against https://github.com/desm-it/codex-office/releases/latest/download/SHA256SUMS?source=office-015 and inspect the skill before installing. Keep my projects unchanged.
 ```
 
 Open a fresh local project chat. Type **`$codex-office`** or search for **codex-office** in the slash menu. Restart the desktop app if the skill hasn't appeared yet.
 
 > **Try this**<br>
-> $codex-office Open the office. Have two native subagents review this project in parallel. Ask Nora to explain the architecture and Sam to identify gaps in the tests. Report their findings without editing files.
+> $codex-office Open the office. Start two native subagents together for a read-only review. Have Nora map the most important user flow and Sam check the tests. Start with a short brainstorm. Pass Nora’s findings to Sam so he can check the gaps, then summarize their recommendations.
 
 Opening the office alone creates no agents. Give assignments in chat. Ask Codex to close the office when you're done.
 
 ### Update
 
-You can upgrade directly from any earlier version, including **v0.1.3**. The update keeps your local review history.
+You can upgrade directly from any earlier version, including **v0.1.4**. The update keeps your local review history.
 
 1. In each chat with an open office, ask Codex to stop its local viewer. Closing the tab alone leaves the old viewer running for up to five minutes.
 2. For the standalone skill, repeat the [install prompt](#install) and ask Codex to replace only `~/.agents/skills/codex-office`. If you installed through the marketplace, use the marketplace steps below.
@@ -46,7 +46,7 @@ You can upgrade directly from any earlier version, including **v0.1.3**. The upd
 <details>
 <summary><b>Install manually or update</b></summary>
 
-1. Download [codex-office.zip](https://github.com/desm-it/codex-office/releases/latest/download/codex-office.zip?source=office-014) and [SHA256SUMS](https://github.com/desm-it/codex-office/releases/latest/download/SHA256SUMS?source=office-014). Run `LC_ALL=C shasum -a 256 -c SHA256SUMS` in the download folder. Continue only if it prints `codex-office.zip: OK`.
+1. Download [codex-office.zip](https://github.com/desm-it/codex-office/releases/latest/download/codex-office.zip?source=office-015) and [SHA256SUMS](https://github.com/desm-it/codex-office/releases/latest/download/SHA256SUMS?source=office-015). Run `LC_ALL=C shasum -a 256 -c SHA256SUMS` in the download folder. Continue only if it prints `codex-office.zip: OK`.
 2. Unzip it and inspect [the skill](plugins/codex-office/SKILL.md), [launcher](plugins/codex-office/open.sh), [viewer service](plugins/codex-office/office.mjs), [session reader](plugins/codex-office/feed.mjs), [work events](plugins/codex-office/work-events.mjs), [file previews](plugins/codex-office/screens.mjs), [image handling](plugins/codex-office/visuals.mjs) and [review storage](plugins/codex-office/reviews.mjs). In Finder press ⇧⌘G, enter `~/.agents/skills` and create the folder if needed.
 3. Put the **codex-office** directory inside it. The resulting path should be `~/.agents/skills/codex-office/SKILL.md`. To update, stop any open viewers and replace just this skill folder.
 4. Start a new local chat. For troubleshooting, [Codex skill discovery](https://learn.chatgpt.com/docs/build-skills) explains personal and project skills.
@@ -74,18 +74,38 @@ Open a fresh chat and choose the plugin's **open** skill. The marketplace varian
 
 ## What you see
 
-[![Juno’s code, Aya’s River Line artwork and Kit’s test results in the demo](docs/images/cards.png)](https://desm-it.github.io/codex-office/demo/?v=0.1.4)
+The [interactive demo](https://desm-it.github.io/codex-office/demo/?v=0.1.5) uses **River Line**, a fictional transit project. The local office follows the native subagents in your own chat.
 
-The [interactive demo](https://desm-it.github.io/codex-office/demo/?v=0.1.4) and screenshots use a **fictional transit project** with example code, drawings and stats. Your local office follows the work recorded by your Codex chat. Click the arrow on a screen to inspect it. Codex keeps the task list on its card and shows its own work in the expanded view.
+### Meetings and handoffs
 
-**Start with Juno and Aya.** Open Juno’s desk to follow a file read and the edits that follow. Watch Aya’s station sign take shape over the first ten seconds. Kit’s screen shows the last train checks. About 26 seconds in, look for Kit carrying a USB stick to the rack at the top of the office.
+**Open Codex’s card during the kickoff.** The slides show the shared goal and each participant’s assignment. In the demo, Juno takes the route map and Aya takes the station signs. Bo stays out of the meeting because his data checks are already done.
 
-**Watch Remy’s assignment.** About 21 seconds into the demo, click the **!** on Remy’s card to see what’s missing from the last train alert. Watch the conversation in the corner office, then follow the revised alert back to the printer. The demo repeats every 84 seconds.
+[![Codex presents Juno and Aya’s assignments in the meeting room](docs/images/brainstorm.png)](https://desm-it.github.io/codex-office/demo/?v=0.1.5)
+
+A prompt gets one kickoff when at least two native agents start within 45 seconds of the first assignment. Returning agents count too. The slides use the brief and assignment labels supplied by Codex, with roles as a fallback. The agents keep working while the animation plays.
+
+**Follow the folder.** About 29 seconds into the demo, Aya brings the River Line artwork to Juno. A few seconds later Theo walks over with a sealed envelope.
+
+[![Aya hands Juno a folder labeled River Line station artwork](docs/images/handoff.png)](https://desm-it.github.io/codex-office/demo/?v=0.1.5)
+
+- **Folders** show a code, design or report handoff that Codex [confirms after sharing the result](plugins/codex-office/SKILL.md#brainstorm-and-share-work). Editing the same file never triggers a handoff on its own.
+- **Envelopes** show a recorded peer message. The animation uses the sender and recipient, keeping the message itself private.
+
+The viewer sends no files or messages. It remembers which scenes you’ve seen in the tab so a refresh won’t replay them.
+
+### Around the floor
+
+[![Juno’s code, Aya’s River Line artwork and Kit’s test results in the demo](docs/images/cards.png)](https://desm-it.github.io/codex-office/demo/?v=0.1.5)
+
+Use the arrow on a screen to inspect it. About 53 seconds in, click the **!** on Remy’s card to see what’s missing from the last train alert. Look for Kit carrying a USB stick to the server rack, then watch Remy meet Codex and take the revised alert back to the printer. The demo repeats every 116 seconds.
 
 | In Codex | On the floor |
 | --- | --- |
 | You give Codex a task | Its card shows the main task, named assignments and current activity |
 | A native subagent starts | A named employee arrives and takes a desk |
+| Two or more workers start on one prompt | Codex leads a brainstorm with slides showing the brief and assignments |
+| A worker sends a teammate a direct message | The sender takes a message to the recipient’s desk |
+| Codex reports a work handoff | The sender delivers a labeled design, code or report folder |
 | It reads a project file | The screen scrolls through a file excerpt |
 | It applies a patch | The editor types the actual added lines with nearby context |
 | It runs checks | The terminal shows selected build and test diagnostics |
@@ -99,7 +119,7 @@ The [interactive demo](https://desm-it.github.io/codex-office/demo/?v=0.1.4) and
 
 ### Live previews
 
-[![Three successive previews of Aya’s River Line design, from early study to finished artwork](docs/images/drafts.png)](https://desm-it.github.io/codex-office/demo/?v=0.1.4)
+[![Three successive previews of Aya’s River Line design, from early study to finished artwork](docs/images/drafts.png)](https://desm-it.github.io/codex-office/demo/?v=0.1.5)
 
 The viewer checks for new work about every 600 ms while the team is active. Codex records edits in batches, so typing replays the latest addition after a successful operation. Reading and typing animate at the desk. A new task starts with a clean screen. Unsupported tools can show an activity label or the last available preview.
 
@@ -107,9 +127,9 @@ For design work, ask the agent to share intermediate exports. The viewer can sho
 
 ### Performance reviews
 
-<a href="https://desm-it.github.io/codex-office/demo/?v=0.1.4"><img align="right" width="268" src="docs/images/performance.png" alt="Juno's score, review count and comparison with the River Line team"></a>
+<a href="https://desm-it.github.io/codex-office/demo/?v=0.1.5"><img align="right" width="268" src="docs/images/performance.png" alt="Juno's score, review count and comparison with the River Line team"></a>
 
-Click the **face** on a card to see the score, number of reviews, points per review and team comparison. Try Juno's face in the [demo](https://desm-it.github.io/codex-office/demo/?v=0.1.4).
+Click the **face** on a card to see the score, number of reviews, points per review and team comparison. Try Juno's face in the [demo](https://desm-it.github.io/codex-office/demo/?v=0.1.5).
 
 Codex checks a delivery before explicitly grading it. Each completed turn can receive one grade. Printing a result earns no points. Blocked, interrupted or unassessable work stays unscored.
 
@@ -138,7 +158,7 @@ The office follows your local clock. Overhead lighting stays bright enough to wo
 
 ### Usage and tokens
 
-[![Example usage meter at 36 percent of a five-hour window](docs/images/usage.png)](https://desm-it.github.io/codex-office/demo/?v=0.1.4)
+[![Example usage meter at 36 percent of a five-hour window](docs/images/usage.png)](https://desm-it.github.io/codex-office/demo/?v=0.1.5)
 
 The meter shows the **percentage used** in the primary Codex limit window last reported by the parent chat. Hover for the reset time. Usage can lag until Codex writes another update. The bar disappears if the window expires, the connection drops or the chat has no compatible limit data.
 
@@ -152,7 +172,7 @@ The skill asks Codex to open a local browser tab beside the conversation. The la
 - It reads local Codex JSONL session records incrementally from the configured Codex home. This file format is an implementation detail and can change. Unsupported clients, cloud chats, missing history or different workspaces may leave desks empty.
 - It listens on a random loopback port with a private URL. Keep that URL private. The page can show local source excerpts, images, selected diagnostic lines, search result titles, progress notes and token counts. The viewer skips hidden files and common credential paths, masks common secrets and excludes raw prompts, command lines and reasoning. Filtering is best effort. Check text and visible image content before sharing your screen.
 - The local viewer serves its own assets. It sends nothing to this website. The public demo runs entirely on example data. Codex itself continues to use your normal model settings and permissions.
-- The tab remembers up to 60 random deployment IDs in session storage so refreshing the page won't replay the USB animation.
+- The tab remembers up to 60 opaque IDs per scene type in session storage so refreshing the page won't replay a meeting, handoff or USB trip.
 - Closing the tab lets the viewer expire after five minutes without polling. A private connection file lives under `~/.codex-office/run` while active. Labels are in memory. Scores and feedback are saved locally per project and chat under `~/.codex-office/reviews`. Removing that folder clears the review history for all offices.
 
 ## Troubleshooting

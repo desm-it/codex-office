@@ -1,9 +1,58 @@
-import { onboardingTravel, paceLevel, printTravel, reviewTravel, reviewedDeployment } from './game-model.mjs';
+import { onboardingTravel, paceLevel, printTravel, reviewTravel, reviewedDeployment, transferLifetime } from './game-model.mjs';
 import { isVerdict } from './speech.mjs';
 
 const text = (value, limit = 400) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
 const tokens = number => Number.isSafeInteger(number) && number >= 0 ? number : null;
 const working = person => person.status === 'working';
+const validId = id => typeof id === 'string' && /^[a-zA-Z0-9._:-]{1,128}$/.test(id);
+const fresh = (event, now) => validId(event?.id) && Number.isFinite(event.at) &&
+  event.at >= now - transferLifetime && event.at <= now + 5000;
+const seated = person => Number.isInteger(person?.seat) && ['working', 'complete'].includes(person.result);
+const caption = (value, limit = 62) => {
+  const line = text(value).replace(/\s+/g, ' ');
+  return line.length > limit ? line.slice(0, limit - 1).trimEnd() + '…' : line;
+};
+
+function handoffs(events, people, now) {
+  const accepted = new Map();
+  for (const event of Array.isArray(events) ? events : []) {
+    if (!fresh(event, now) || accepted.has(event.id)) continue;
+    const { id, fromId, toId, kind, at, source, fromTurnId, toTurnId } = event;
+    const sender = people.get(fromId), recipient = people.get(toId);
+    if (fromId === toId || !seated(sender) || !seated(recipient)) continue;
+    if ((fromTurnId != null && fromTurnId !== sender.turnId) ||
+        (toTurnId != null && toTurnId !== recipient.turnId)) continue;
+    if (source === 'handoff') {
+      if (!fromTurnId || !toTurnId || !['code', 'design', 'report'].includes(kind)) continue;
+    } else if (source !== 'message' || kind !== 'report' ||
+        sender.startedAt > at || recipient.startedAt > at) continue;
+    const label = source === 'handoff' && caption(event.label, 100);
+    accepted.set(id, { id, fromId, toId, kind, at, source, ...(label && { label }),
+      ...(fromTurnId && { fromTurnId }), ...(toTurnId && { toTurnId }) });
+  }
+  return [...accepted.values()];
+}
+
+// The backend supplies real participant IDs for this parent turn. A slide
+// describes a recorded assignment, never an invented quote or tool transcript.
+function kickoffSlides(batch, participants, demo) {
+  const lines = [{ actorId: 'codex', text: batch.title }];
+  const task = p => (demo || p.assignmentId) && p.task ? p.task : p.role;
+  for (let i = 0; i < participants.length; i += batch.groupSize) {
+    const group = participants.slice(i, i + batch.groupSize);
+    const [first] = group;
+    if (group.length === 1) {
+      const description = task(first);
+      const role = first.role === description ? '' : caption(first.role, 20) + ' · ';
+      lines.push({ actorId: first.id, text: caption(role + description) });
+    } else {
+      const summary = group.map(p => caption(caption(p.name, 12) + ' · ' + task(p), 29)).join(' / ');
+      lines.push({ actorId: first.id, actorIds: group.map(p => p.id), text: summary });
+    }
+  }
+  return { id: batch.id, at: batch.at, title: batch.title, kind: 'brainstorm', live: false,
+    attendees: participants.map(p => p.id), lines };
+}
 
 // Never turn an arbitrary path, URL, or markup from a conversation into media.
 const previewKinds = { code: 'Editor', terminal: 'Terminal', text: 'Notes', image: 'Image preview' };
@@ -57,6 +106,35 @@ export class FloorFeed {
     this.printerFree = 0;
     this.arrivalFree = 0;
     this.reviewing = null;
+  }
+
+  kickoff(state, people, now, activity) {
+    const event = state.kickoff;
+    if (!state.active || !fresh(event, now) || event.id !== state.turnId || !Array.isArray(event.participants)) {
+      this.batch = null;
+      return null;
+    }
+    const guests = [...new Set(event.participants)].map(id => people.get(id)).filter(seated);
+    if (guests.length < 2) {
+      this.batch = null;
+      return null;
+    }
+    if (this.batch?.id !== event.id) {
+      this.batch = { id: event.id, at: event.at, ready: now + 2500, title: caption(state.task || state.project) };
+    }
+    const batch = this.batch;
+    // Let late labels replace role-only slides, but keep the opening task
+    // steady when Codex posts unrelated progress during the discussion.
+    batch.title = caption(event.title) || batch.title;
+    if (now < batch.ready) {
+      for (let i = activity.length - 1; i >= 0; i--) {
+        const brief = activity[i];
+        if (brief.type === 'reassign' && guests.some(p => p.id === brief.employeeId)) activity.splice(i, 1);
+      }
+      return null;
+    }
+    batch.groupSize ??= guests.length > 4 ? 2 : 1;
+    return kickoffSlides(batch, guests, state.session === 'demo');
   }
 
   deliver(person, now) {
@@ -176,6 +254,10 @@ export class FloorFeed {
       next.set(id, person);
     }
     this.people = next;
+    const meeting = this.kickoff(state, next, now, activity);
+    // The server retains recent exchanges. Release them alongside the agenda
+    // so an immediate peer message cannot take the floor before kickoff.
+    const transfers = this.batch && now < this.batch.ready ? [] : handoffs(state.handoffs, next, now);
     // The launcher reports a completed release explicitly. A grade, task
     // completion or terminal message alone is never a deployment signal.
     const report = state.deployment;
@@ -193,9 +275,10 @@ export class FloorFeed {
       return { title: p.task ? p.name + ' · ' + p.task : p.name, state };
     });
     return {
-      serverNow: now, activeId: active ? state.session : null, employees, activity, reviewVisit, speech,
+      serverNow: now, turnId: state.turnId, turnActive: Boolean(state.active),
+      activeId: active ? state.session : null, employees, activity, reviewVisit, speech,
       usage: state.usage ?? null, checkIn: state.checkIn ? { ...state.checkIn, dismiss: false } : null,
-      deployments, reviewError: state.reviewError,
+      deployments, meeting, transfers, reviewError: state.reviewError,
       preview: preview(state.preview),
       project: text(state.project, 120) || 'Local project', tokens: tokens(state.tokens), detail: text(state.detail, 8000),
       checklist: { title: text(state.task, 2000) || (active ? 'Current assignment' : 'Ready for a task'),

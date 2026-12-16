@@ -91,7 +91,11 @@ em { color: var(--accent); }
 }
 
 .details { background: var(--ink); color: var(--paper); border-block: 4px solid #2e2131; }
-.tour, .review { grid-template-columns: 56fr 37fr; gap: 7%; padding-block: clamp(58px, 5vw, 84px); }
+.teamwork, .tour, .review { padding-block: clamp(58px, 5vw, 84px); }
+.teamwork { display: grid; grid-template-columns: repeat(2, 1fr); gap: 32px 3%; }
+.teamwork .story { grid-column: 1 / -1; display: grid; grid-template-columns: 58fr 39fr; gap: 3%; align-items: end; }
+.teamwork h2 { font-size: clamp(44px, 4.5vw, 66px); margin-bottom: 0; text-wrap: balance; }
+.tour, .review { grid-template-columns: 56fr 37fr; gap: 7%; border-top: 1px solid #876473; }
 .tour .story { grid-column: 2; grid-row: 1; max-width: 30em; }
 .story .label { color: #ffad7b; }
 h2 { font-size: clamp(46px, 4.7vw, 70px); line-height: 1; margin-block: 17px 26px; }
@@ -101,11 +105,10 @@ figure > a { display: block; cursor: zoom-in; }
 figure img { width: 100%; height: auto; }
 figcaption { display: flex; align-items: center; gap: 9px; margin-top: 16px; color: #ffd5af; font-size: 11px; }
 .work-samples .drafts { margin-top: 12px; }
-.work-samples img { border-radius: 6px; display: block; }
+.teamwork img, .work-samples img { border-radius: 6px; }
 .work-samples figcaption { justify-content: space-between; flex-wrap: wrap; }
 .work-samples figcaption a:hover { color: white; }
-.work-samples p, .review .usage p { color: #e4c5bd; max-width: 44em; font-size: 15px; margin-top: 8px; text-wrap: pretty; }
-.review { border-top: 1px solid #876473; }
+.teamwork figure p, .work-samples p, .review .usage p { color: #e4c5bd; max-width: 44em; font-size: 15px; margin-top: 8px; text-wrap: pretty; }
 .review .story > p { max-width: 33em; }
 .flag {
   display: inline-block; font: bold .86em/1.1 var(--mono); min-width: 1.15em; text-align: center;
@@ -141,7 +144,11 @@ footer a { font-weight: 650; }
   .monitor { border-radius: 9px; }
   .chin { height: clamp(24px, 5.3vw, 42px); }
   .tour .story, .review .story { grid-column: auto; text-align: center; margin-inline: auto; }
-  .tour, .review { gap: 34px; padding-block: 52px; }
+  .teamwork, .tour, .review { gap: 34px; padding-block: 52px; }
+  .teamwork { grid-template-columns: 1fr; text-align: center; }
+  .teamwork .story { display: block; max-width: 31em; margin-inline: auto; }
+  .teamwork h2 { font-size: clamp(40px, 9.5vw, 60px); }
+  .teamwork figure p { margin-inline: auto; }
   .review .story > p, .review .usage p { margin-inline: auto; }
   figcaption, .work-samples figcaption { justify-content: center; gap: 6px 20px; }
   .work-samples { text-align: center; }

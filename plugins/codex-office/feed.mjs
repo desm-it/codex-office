@@ -74,6 +74,9 @@ class Thread {
     this.meta = null;
     this.awaitOwn = false;
     this.children = new Map();
+    this.starts = [];
+    this.messages = [];
+    this.turn = null;
     this.usage = null;
     this.note = '';
     this.state = { id: opaque(this.id), status: 'idle', task: '', detail: '', updatedAt: 0 };
@@ -91,7 +94,7 @@ class Thread {
   }
 
   apply({ type, payload: p, timestamp }) {
-    if (!p || (p.thread_id && p.thread_id !== this.id)) return;
+    if (!p || (p.thread_id != null && p.thread_id !== this.id)) return;
     if (type === 'session_meta') {
       // Older forks without an ordinal must reach their own settings marker first.
       if (this.parent && !this.meta.start) this.awaitOwn = true;
@@ -133,6 +136,16 @@ class Thread {
       // Some app versions omit turn_id. The ordinal survives a viewer restart.
       s.turnId = opaque(this.id + '/' + (p.turn_id || this.ordinal));
       s.startedAt = at;
+      this.turn = { id: p.turn_id, at: Date.parse(timestamp) };
+      if (this.parent) {
+        // A follow-up and a simple message both appear as "interacted" on
+        // the parent. Only the child's own start proves a new assignment.
+        const attribution = p.turn_attribution;
+        this.turn.parents = [attribution?.parent_turn_id, attribution?.root_turn_id, p.root_turn_id]
+          .filter(id => id != null);
+        this.starts.push(this.turn);
+        if (this.starts.length > 32) this.starts.shift();
+      }
       return update('Starting work', 'working');
     }
     if (p.type === 'task_complete') {
@@ -140,25 +153,41 @@ class Thread {
       return update('Work delivered', 'complete');
     }
     if (['turn_aborted', 'task_failed', 'error'].includes(p.type)) return update('Work interrupted', 'failed');
-    if (p.type === 'agent_message' && p.phase === 'commentary') return note(p.message);
+    if (p.type === 'agent_message' && p.phase === 'commentary' && !p.recipient && !p.author) return note(p.message);
     const item = p.type === 'sub_agent_activity' ? p : p.item;
     if (!item || (item.type !== 'sub_agent_activity' && !['item_started','item_completed'].includes(p.type))) return;
     const register = (id, label) => {
       if (!validId(id) || id === this.id) return;
       const name = typeof label === 'string' ? label.split('/').pop() : '';
-      this.children.set(id, { name, at });
+      this.children.set(id, { name, at, registered: this.turn });
       update('Delegating work');
     };
+    const sent = id => {
+      if (!this.parent || !this.turn || !validId(id) || id === this.id || id === this.parent ||
+          (Object.hasOwn(p, 'thread_id') && p.thread_id !== this.id) ||
+          (p.turn_id && this.turn.id && p.turn_id !== this.turn.id) || !Number.isFinite(Date.parse(timestamp))) return;
+      // Only sender-side delivery metadata. Never inspect a recipient's
+      // message body, free-form target, prompt, function arguments or output.
+      const key = opaque([this.id, this.turn.id, id, item.id || p.call_id || this.ordinal].join('/'));
+      if (this.messages.some(m => m.id === key)) return;
+      this.messages.push({ id: key, to: id, at, turn: this.turn });
+      if (this.messages.length > 32) this.messages.shift();
+    };
     if (item.type === 'SubAgentActivity' || item.type === 'sub_agent_activity') {
+      if (p.type === 'item_started' || (item.status && item.status !== 'completed')) return;
       if (item.kind === 'started') register(item.agent_thread_id, item.agent_path || item.agent_nickname);
-      if (item.kind === 'interacted') update('Briefing the team');
+      if (item.kind === 'interacted') {
+        sent(item.agent_thread_id);
+        update('Briefing the team');
+      }
       if (item.kind === 'completed') update('Checking a delivery');
     } else if (item.type === 'CollabAgentToolCall') {
-      // Some app versions record spawns as completed tool calls. Only follow
-      // their explicit recipients, never a wait/send event, prompt or result.
-      if (p.type !== 'item_completed' || item.tool !== 'spawn_agent' || item.status !== 'completed' ||
+      // Only successful spawns may cause another rollout to be opened.
+      if (p.type !== 'item_completed' || item.status !== 'completed' ||
           item.sender_thread_id !== this.id || !Array.isArray(item.receiver_thread_ids)) return;
       for (const id of item.receiver_thread_ids) {
+        if (item.tool === 'send_input' || item.tool === 'send_message') sent(id);
+        if (item.tool !== 'spawn_agent') continue;
         const receiver = Array.isArray(item.receiver_agents) && item.receiver_agents.find(agent => agent?.thread_id === id);
         register(id, receiver?.agent_nickname);
       }
@@ -209,6 +238,47 @@ class Thread {
   }
 }
 
+// Restrict both ends of a conversation to validated, visible peers doing
+// work in this parent turn. Older rollouts lack explicit parent turn IDs.
+// In that case the timestamp must advance, unless the child was just hired.
+function collaboration(root, visible) {
+  const result = { kickoff: null, handoffs: [] };
+  if (root.state.status !== 'working' || !Number.isFinite(root.turn?.at)) return result;
+  const team = new Map();
+  for (const { thread } of visible) {
+    if (thread.parent !== root.id) continue;
+    const hired = root.children.get(thread.id)?.registered === root.turn;
+    const current = thread.starts.filter(start => {
+      if (!Number.isFinite(start.at) || start.at < root.turn.at) return false;
+      if (start.parents.length && root.turn.id) return start.parents.every(id => id === root.turn.id);
+      return hired || start.at > root.turn.at;
+    });
+    if (current.length) team.set(thread.id, { thread, current, at: current[0].at });
+  }
+  if (team.size < 2) return result;
+  const ordered = [...team.values()].sort((a, b) => a.at - b.at);
+  // Native starts are staggered. A later assignment on a long-running prompt
+  // can still exchange work, but shouldn't call the opening meeting again.
+  const at = ordered[0].at;
+  const participants = ordered.filter(p => p.at - at <= 45_000).map(p => p.thread.state.id);
+  if (participants.length >= 2) result.kickoff = { id: root.state.turnId, at, participants };
+  for (const { thread, current } of ordered) {
+    for (const message of thread.messages) {
+      const receiver = team.get(message.to);
+      if (!receiver || !current.includes(message.turn) || message.at < message.turn.at) continue;
+      // A kickoff peer may send before the recipient's first start lands.
+      // Show delivery only once both assignments exist, never on a later turn.
+      if (message.at < receiver.at && (receiver.at - message.at > 10_000 ||
+          !participants.includes(thread.state.id) || !participants.includes(receiver.thread.state.id) ||
+          thread.turn !== message.turn || receiver.thread.turn !== receiver.current[0])) continue;
+      result.handoffs.push({ id: message.id, fromId: thread.state.id, toId: receiver.thread.state.id,
+        at: Math.max(message.at, receiver.at), kind: 'report', source: 'message' });
+    }
+  }
+  result.handoffs = result.handoffs.sort((a, b) => a.at - b.at).slice(-32);
+  return result;
+}
+
 export class OfficeFeed {
   constructor({ sessions, threadId, cwd }) {
     if (!validId(threadId)) throw Error('Run inside the local Codex conversation to display.');
@@ -253,6 +323,7 @@ export class OfficeFeed {
       ...agent, preview: await thread.screen.show(this.root.cwd, agent, this.visuals),
     })));
     return { session: root.id, project: basename(this.root.cwd), turnId: root.turnId,
+      ...collaboration(this.root, visible),
       preview: await this.root.screen.show(this.root.cwd, root, this.visuals),
       usage: usage && usage.resetsAt * 1000 > Date.now() ? usage : null,
       task: this.root.note || (root.status === 'working' ? root.detail : 'Ready'),

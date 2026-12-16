@@ -1,5 +1,5 @@
 import { headshot } from './game-art.mjs';
-import { atOwnDesk, avatarSeed, codexPace, validPace, workSpeed } from './game-model.mjs';
+import { atOwnDesk, slideHeading, avatarSeed, codexPace, validPace, workSpeed } from './game-model.mjs';
 import { typingFrame, typingPlan, typingText } from './typing.mjs';
 import { isPreviewSource } from './feed.mjs';
 const tokenFormat = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
@@ -30,7 +30,7 @@ const states = { done: 'Done', review: 'In review', active: 'In progress', queue
 
 export function codexProfile(snapshot) {
   const { activeId, checklist, reviewVisit, linked } = snapshot;
-  const working = activeId || linked?.coordinator?.active || snapshot.meeting;
+  const working = activeId || linked?.coordinator?.active;
   const status = reviewVisit?.reviewing ? 'reviewing' : working ? 'working' : 'idle';
   const board = checklist ?? { title: snapshot.assignment?.title || (working ? 'Office update' : 'No current task'),
     state: working ? 'active' : 'queued', tasks: [] };
@@ -38,8 +38,33 @@ export function codexProfile(snapshot) {
   const activity = detail && detail !== board.title ? detail : snapshot.preview?.title || '';
   const message = board.tasks.map(row => marks[row.state] + '  ' + row.title).join('\n');
   return { id: 'codex', name: 'Codex', role: 'Orchestrator', pace: codexPace, status,
-    task: activity, meeting: snapshot.meeting, preview: { kind: 'dispatch', title: 'Tasks', headline: board.title, message,
+    task: activity, preview: { kind: 'dispatch', title: 'Tasks', headline: board.title, message,
       board: { ...board, activity } } };
+}
+
+// Only the live meeting on the floor drives the deck. A repeated snapshot
+// must not reopen an old meeting or replace the checklist after it finishes.
+export function meetingSlide(motion) {
+  if (!motion?.meeting) return null;
+  const { meeting, meetingLine: line } = motion;
+  return { kind: 'slides', title: meeting.title, slide: {
+    index: line?.index ?? -1, total: meeting.lines.length,
+    speaker: slideHeading(motion), grouped: Boolean(line?.actorIds),
+    message: line?.text || meeting.attendees.map(id => motion.actors.get(id)?.person.name).filter(Boolean).join(', '),
+    invited: meeting.attendees.length
+  } };
+}
+
+function showSlide(surface, { index, total, speaker, message, invited, grouped }) {
+  const slide = element('div', '', 'crew-slide');
+  slide.dataset.theme = Math.max(index, 0) % 3;
+  const banner = element('div', '', 'slide-speaker');
+  banner.append(element('b', 'P'), element('strong', speaker),
+    element('span', index < 0 ? invited + ' invited' : (index + 1) + ' / ' + total));
+  const progress = element('div', '', 'slide-steps');
+  for (let i = 0; i < total; i++) progress.append(element('i', '', i === index ? 'current' : ''));
+  slide.append(banner, element('p', grouped ? message.replace(' / ', '\n') : message), progress);
+  surface.replaceChildren(slide);
 }
 
 function taskList(surface, board) {
@@ -265,7 +290,7 @@ export function renderPreview(node, person, motion, display) {
   const animate = Boolean(display?.content) && ['working', 'revising'].includes(person.status);
   const sequence = display?.kind === 'image' ? null : display?.sequence;
   const key = JSON.stringify([person.id, display?.kind, display?.title, display?.mode,
-    sequence, display?.src, display?.content, display?.board, animate]);
+    sequence, display?.src, display?.content, display?.board, display?.slide, animate]);
   if (key === node.lastPreview) {
     trackMotion(node, motion);
     return;
@@ -273,7 +298,8 @@ export function renderPreview(node, person, motion, display) {
   clearPreview(node);
   node.lastPreview = key;
   node.surface.dataset.kind = display?.kind ?? 'standby';
-  if (display?.board) taskList(node.surface, display.board);
+  if (display?.slide) showSlide(node.surface, display.slide);
+  else if (display?.board) taskList(node.surface, display.board);
   else if (display?.canvas instanceof HTMLCanvasElement) {
     // The sample illustrations are local canvases. Keep the original in its card.
     const canvas = node.expanded ? display.canvas.cloneNode() : display.canvas;
@@ -553,7 +579,11 @@ export class CrewCards {
     node.task.hidden = !node.task.textContent;
     node.task.title = node.task.textContent;
     node.paper.hidden = !person.printed;
-    const display = person.preview;
+    this.screen(node, person, motion);
+  }
+
+  screen(node, person, motion) {
+    const display = person.id === 'codex' ? meetingSlide(motion) ?? person.preview : person.preview;
     const heading = display?.title || kinds[display?.kind] || 'Workstation';
     if (node.screenType.textContent !== heading) node.screenType.textContent = heading;
     node.screenType.title = heading;
@@ -699,25 +729,32 @@ export class CrewCards {
     node.actor = actor;
     node.speaking = speaking;
     const trip = deployment?.employeeId === node.person.id ? deployment : null;
-    const label = trip?.phase === 'deploy' ? `Deploying · ${Math.floor(trip.progress * 100)}%`
+    const transfer = node.motion?.transfer;
+    const sending = transfer?.fromId === node.person.id && transfer.phase !== 'return';
+    const receiving = transfer?.toId === node.person.id && transfer.phase === 'pass';
+    const message = transfer?.source === 'message';
+    const label = sending ? (message ? 'Message to ' : 'Folder to ') + node.motion.actors.get(transfer.toId).person.name
+      : receiving ? (message ? 'Message from ' : 'Folder from ') + node.motion.actors.get(transfer.fromId).person.name
+      : trip?.phase === 'deploy' ? `Deploying · ${Math.floor(trip.progress * 100)}%`
       : trip ? deploymentLabels[trip.phase] ?? 'Deploying'
       : node.person.id === 'codex' && actor?.action === 'review' && actor.path.length ? 'Walking to review' : action(node.person, actor);
     const working = ['working', 'revising'].includes(node.person.status);
     const fullAction = working && node.person.task ? `${label} · ${node.person.task}` : label;
     if (node.current.textContent !== label) node.current.textContent = label;
     if (node.current.title !== fullAction) node.current.title = fullAction;
-    const thought = speaking ? '' : actor?.thought ?? '';
+    const thought = speaking || sending || receiving ? '' : actor?.thought ?? '';
     if (node.thought.textContent !== thought) node.thought.textContent = thought;
     node.thought.hidden = !thought;
     const seated = isAtOwnDesk(node.person, node.motion);
     const busy = String(working && seated);
     if (node.card.dataset.busy !== busy) node.card.dataset.busy = busy;
-    node.card.dataset.state = trip ? 'working' : node.person.status;
+    node.card.dataset.state = trip || sending || receiving || actor?.action === 'meeting-seated' ? 'working' : node.person.status;
   }
 
   motion(motion) {
     for (const [id, node] of this.cards) {
-      trackMotion(node, motion);
+      if (id === 'codex' && (motion.meeting || node.surface.dataset.kind === 'slides')) this.screen(node, node.person, motion);
+      else trackMotion(node, motion);
       if (node.rate) priceBadge(node.person, node.rate, motion.payFor(id));
       this.describe(node, cardActor(node.person, motion),
         motion.paySpeech?.id === id || motion.speech.active.has(id) || motion.coffeeSpeech?.id === id || motion.breakSpeech?.id === id,

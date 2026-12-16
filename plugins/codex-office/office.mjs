@@ -29,6 +29,9 @@ async function serve() {
   const admin = randomBytes(32).toString('hex');
   const base = '/' + token + '/';
   const labels = new Map();
+  // Coordinator-relayed work isn't a direct child-to-child message. Keep
+  // explicit receipts in memory and bind both ends to their actual turns.
+  const handoffs = new Map();
   // A receipt for an already completed deployment. This viewer has no
   // credentials, deploy command, or access to a deployment service.
   let deployment = null;
@@ -52,7 +55,15 @@ async function serve() {
         !agents.some(a => a.id === deployment.employeeId && a.turnId === deployment.turnId && a.status === 'complete'))) {
       deployment = null;
     }
-    return {...state, task:briefTurn === state.turnId && title ? title : state.task, agents, deployment};
+    const brief = briefTurn === state.turnId && title;
+    const kickoff = state.kickoff && brief ? { ...state.kickoff, title: brief } : state.kickoff;
+    for (const [id, event] of handoffs) {
+      if (Date.now() - event.at >= 120_000 ||
+          !agents.some(a => a.id === event.fromId && a.turnId === event.fromTurnId && a.status !== 'failed') ||
+          !agents.some(a => a.id === event.toId && a.turnId === event.toTurnId && a.status !== 'failed')) handoffs.delete(id);
+    }
+    return {...state, task:brief || state.task, agents, deployment, kickoff,
+      handoffs: [...(state.handoffs ?? []), ...handoffs.values()]};
   }
   const files = new Map();
   for (const name of await readdir(assets)) {
@@ -75,7 +86,7 @@ async function serve() {
       const name = req.url.slice(base.length).split('?')[0] || 'index.html';
       if (req.method === 'POST' && !req.headers.origin && req.headers.authorization === 'Bearer ' + admin) {
         if (name === 'stop') { send(200,'Stopped'); return stop(); }
-        if (name === 'brief' || name === 'review' || name === 'deployed') {
+        if (name === 'brief' || name === 'review' || name === 'deployed' || name === 'handoff') {
           let body = '';
           req.setEncoding('utf8');
           for await (const chunk of req) {
@@ -83,6 +94,31 @@ async function serve() {
             if (body.length > 5000) return send(400, 'Request too large');
           }
           const [main,...rows] = JSON.parse(body);
+          if (name === 'handoff') {
+            const [to, kind, description] = rows;
+            const label = typeof description === 'string' ? description.trim() : '';
+            if (rows.length !== 3 || !['code','design','report'].includes(kind) ||
+                !label || label.length > 80 || /[\x00-\x1f\x7f]/.test(label)) {
+              return send(400, 'Use handoff FROM TO code|design|report "Short public label" (max 80 characters).');
+            }
+            const {agents} = await labeledState();
+            const resolve = value => {
+              if (typeof value !== 'string') return;
+              const matches = agents.filter(a => a.id === value || a.name.toLowerCase() === value.trim().toLowerCase());
+              if (matches.length === 1) return matches[0];
+            };
+            const sender = resolve(main), recipient = resolve(to);
+            if (!sender || !recipient || sender === recipient) return send(400, 'Choose two distinct visible employees by name or ID.');
+            if (!sender.turnId || !recipient.turnId || !['working','complete'].includes(sender.status) ||
+                recipient.status !== 'working') return send(400, 'The sender needs a valid assignment and the recipient must be working.');
+            const id = createHash('sha256').update(JSON.stringify([sender.id, sender.turnId,
+              recipient.id, recipient.turnId, kind, label])).digest('hex').slice(0,32);
+            if (handoffs.has(id)) return send(200, 'Handoff already recorded.');
+            handoffs.set(id, {id, source:'handoff', fromId:sender.id, toId:recipient.id,
+              fromTurnId:sender.turnId, toTurnId:recipient.turnId, at:Date.now(), kind, label});
+            if (handoffs.size > 32) handoffs.delete(handoffs.keys().next().value);
+            return send(200, 'Recorded the handoff for the office.');
+          }
           if (name === 'deployed') {
             if (typeof main !== 'string' || !main.trim() || rows.length) return send(400, 'Use deployed NAME');
             const state = reviews.snapshot(await labeledState(), { advance: false });
@@ -221,7 +257,7 @@ async function launch() {
 async function main() {
   if (!validId(threadId)) throw Error('Open this skill from a local Codex chat with a project folder.');
   if (action === 'serve') return serve();
-  if (!['open','stop','brief','review','deployed','status'].includes(action)) throw Error('Use open, status, brief, review, deployed or stop.');
+  if (!['open','stop','brief','handoff','review','deployed','status'].includes(action)) throw Error('Use open, status, brief, handoff, review, deployed or stop.');
   await mkdir(runtime, {recursive:true, mode:0o700});
   const info = action === 'open' ? await launch() : await current();
   if (!info) throw Error('This chat has no open office.');

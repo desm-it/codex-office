@@ -40,10 +40,9 @@ export function reviewedDeployment(person, report) {
     ['excellent', 'adequate'].includes(grade.verdict));
 }
 
-// Remember opaque release IDs only, and only in the current browser tab.
-// A hidden tab or a busy desk does not consume an event before pickup.
-function deploymentHistory() {
-  const key = 'codex-office-deployments';
+// Store only opaque event IDs, once the scene actually starts in this tab.
+function sceneHistory(kind) {
+  const key = 'codex-office-' + kind;
   const seen = new Set();
   try {
     const saved = JSON.parse(globalThis.window?.sessionStorage?.getItem(key) ?? '[]');
@@ -60,6 +59,7 @@ function deploymentHistory() {
 }
 
 export const transferLifetime = 120_000;
+export const slideSeconds = 2.8;
 const transferAction = actor => actor.action.startsWith('transfer-');
 const transferKinds = new Set(['design', 'code', 'report']);
 
@@ -269,8 +269,16 @@ export function personality(person) {
   return personalities[((person.avatar ?? avatarSeed(person.id)) >>> 13) % personalities.length];
 }
 
+// All three views (projector, card and open desk) use the same assignment header.
+export function slideHeading(motion) {
+  const line = motion.meetingLine;
+  if (!line) return 'Brainstorm';
+  return (line.actorIds ?? [line.actorId]).map(id =>
+    id === 'codex' ? 'Codex' : motion.actors.get(id)?.person.name).filter(Boolean).join(' + ');
+}
+
 export function atOwnDesk(actor, layout) {
-  if (!actor || !layout || actor.arrival || actor.leaving || actor.path.length) return false;
+  if (!actor || !layout || actor.receiving || actor.arrival || actor.leaving || actor.path.length) return false;
   const chief = actor.id === 'codex';
   // The lead starts in the chair before the first motion tick sets its action.
   if (actor.action !== 'desk' && !(chief && actor.action === '')) return false;
@@ -450,7 +458,7 @@ function ambientThought(actor, seconds) {
 }
 
 export class OfficeMotion {
-  constructor(compact, arrivals = {}, shownReviews, shownDeployments = deploymentHistory(), shownTransfers = new Set()) {
+  constructor(compact, arrivals = {}, shownReviews, shownDeployments = sceneHistory('deployments'), shownTransfers = sceneHistory('transfers')) {
     this.layout = createLayout(compact);
     this.cat = spawnCat(this.layout);
     this.pet = { clock: 0, after: .75, cycle: 0, desk: 0, roam: 0, trip: null, feed: null, lastWater: null, visible: true };
@@ -491,6 +499,8 @@ export class OfficeMotion {
     this.loungeChannel = 0;
     this.breakSpeech = null;
     this.meeting = null;
+    this.shownMeetings = sceneHistory('meetings');
+    this.pendingMeeting = null;
     this.meetingSeats = new Map();
     this.meetingLine = null;
     this.meetingElapsed = 0;
@@ -520,8 +530,8 @@ export class OfficeMotion {
   get transfer() {
     const task = this.transferTask;
     if (!task) return null;
-    const { fromId, toId, kind, phase, progress } = task;
-    return { fromId, toId, kind, phase, progress };
+    const { fromId, toId, kind, phase, progress, source, label } = task;
+    return { fromId, toId, kind, phase, progress, source, label };
   }
   payFor(id) {
     if (this.visit?.id === id && this.visit.pay) return this.visit.pay;
@@ -619,7 +629,13 @@ export class OfficeMotion {
     this.people = new Map(people.filter(person => this.layout.desks[person.seat] && person.employment !== 'dismissed' &&
       !this.seenDepartures.has(person.id)).map(person => [person.id, person]));
     const dismissals = new Set(snapshot.activity.filter(event => event.type === 'dismiss').map(event => event.employeeId));
-    this.setMeeting(snapshot.meeting);
+    // A hidden tab can have a queued kickoff when its parent turn ends.
+    // Retain a paused deck only while the same assignment is still active.
+    const obsolete = event => event && (snapshot.turnActive === false ||
+      (snapshot.turnId && snapshot.turnId !== event.id));
+    if (obsolete(this.meeting)) this.setMeeting(null);
+    if (obsolete(this.pendingMeeting)) this.pendingMeeting = null;
+    if (!obsolete(snapshot.meeting)) this.queueMeeting(snapshot.meeting);
     if (this.visit?.pay && !this.people.has(this.visit.id)) this.visit = null;
     this.queue = this.queue.filter(item => !item.pay || this.people.has(item.id));
     if (this.breakPair?.ids.some(id => !canTakeBreak(this.people.get(id)))) this.endBreak();
@@ -642,7 +658,7 @@ export class OfficeMotion {
           this.move(actor, this.layout.desks[person.seat].chair, 'desk');
         }
         if (actor.leaving || (!person.handoff && deskStates.has(person.status) && actor.action !== 'desk' && !checkInAction(actor) &&
-            !(meetingAction(actor) && this.meetingSeat(actor)))) {
+            !(meetingAction(actor) && this.meetingSeat(actor)) && this.transferTask?.fromId !== id)) {
           actor.leaving = false;
           this.move(actor, this.layout.desks[person.seat].chair, 'desk');
         }
@@ -675,8 +691,8 @@ export class OfficeMotion {
     this.lead.person.working = Boolean(snapshot.activeId || snapshot.linked?.coordinator?.active);
     // A quick native job may finish before Codex gets to the desk. A printout
     // supersedes that briefing, including one interrupted by another review.
-    const staleBrief = visit => visit?.action === 'Briefing' && this.people.get(visit.id)?.native &&
-      this.people.get(visit.id).result !== 'working';
+    const staleBrief = visit => visit?.action === 'Briefing' && (this.kickoffGuest(visit.id) ||
+      (this.people.get(visit.id)?.native && this.people.get(visit.id).result !== 'working'));
     this.queue = this.queue.filter(visit => !staleBrief(visit));
     if (staleBrief(this.visit)) this.visit = null;
     const paid = new Set();
@@ -730,10 +746,14 @@ export class OfficeMotion {
     for (const event of events) {
       if (typeof event?.id !== 'string' || !event.id || typeof event.fromId !== 'string' || typeof event.toId !== 'string' ||
           event.fromId === event.toId || !transferKinds.has(event.kind) || !Number.isFinite(event.at) ||
+          !['message', 'handoff'].includes(event.source) ||
           event.at < now - transferLifetime || event.at > now + 5000 ||
           this.shownTransfers.has(event.id) || pending.has(event.id)) continue;
-      const { id, fromId, toId, kind, at } = event;
-      this.transferQueue.push({ id, fromId, toId, kind, at });
+      const { id, fromId, toId, kind, at, source } = event;
+      const label = source === 'handoff' && typeof event.label === 'string' ? event.label.trim().slice(0, 100) : '';
+      this.transferQueue.push({ id, fromId, toId, kind, at, source, label,
+        fromTurnId: event.fromTurnId ?? this.people.get(fromId)?.turnId,
+        toTurnId: event.toTurnId ?? this.people.get(toId)?.turnId });
       pending.add(id);
     }
     this.transferQueue.sort((a, b) => a.at - b.at);
@@ -745,8 +765,15 @@ export class OfficeMotion {
       event.at <= this.time && event.at >= this.time - transferLifetime);
   }
 
+  currentTransfer(event) {
+    const sender = this.people.get(event.fromId), recipient = this.people.get(event.toId);
+    return sender && recipient && (!event.fromTurnId || sender.turnId === event.fromTurnId) &&
+      (!event.toTurnId || recipient.turnId === event.toTurnId);
+  }
+
   canSendTransfer(actor) {
-    return actor && canTakeBreak(actor.person) && !actor.leaving && !actor.arrival && !actor.delivery &&
+    return actor && (canTakeBreak(actor.person) || ['working', 'revising'].includes(actor.person.status)) &&
+      !actor.leaving && !actor.arrival && !actor.delivery && !actor.person.handoff && !actor.person.printed &&
       !this.layout.blocked.has(key(...actor.cell)) && !this.meetingSeats.has(actor.id) &&
       this.reviewVisit?.seat !== actor.person.seat &&
       !this.hasDeskVisit(actor) && !this.hasDeployment(actor.id) &&
@@ -754,7 +781,8 @@ export class OfficeMotion {
   }
 
   canReceiveTransfer(actor) {
-    if (!actor || actor.leaving || actor.arrival || actor.person.handoff || this.hasDeployment(actor.id) ||
+    if (!actor || actor.leaving || actor.arrival || actor.person.handoff || actor.person.printed ||
+        !['idle', 'working', 'revising'].includes(actor.person.status) || this.hasDeployment(actor.id) || this.hasDeskVisit(actor) ||
         this.meetingSeats.has(actor.id) || this.reviewVisit?.seat === actor.person.seat ||
         actor.action !== 'desk' || actor.path.length || this.payFor(actor.id)) return false;
     const desk = this.layout.desks[actor.person.seat];
@@ -766,7 +794,7 @@ export class OfficeMotion {
     if (!task) return;
     const sender = this.actors.get(task.fromId);
     const recipient = this.actors.get(task.toId);
-    if (!this.canSendTransfer(sender) ||
+    if (!this.currentTransfer(task) || !this.canSendTransfer(sender) ||
         (task.phase !== 'return' && (!this.canReceiveTransfer(recipient) || recipient.person.seat !== task.toSeat))) {
       this.finishTransfer(sender);
     }
@@ -789,6 +817,7 @@ export class OfficeMotion {
   restoreTransferFacing() {
     if (this.transferTask?.phase !== 'pass') return;
     const recipient = this.actors.get(this.transferTask.toId);
+    if (recipient) recipient.receiving = false;
     if (recipient?.direction === 'east' && recipient.action === 'desk') recipient.direction = this.transferTask.recipientDirection;
   }
 
@@ -830,8 +859,9 @@ export class OfficeMotion {
     this.cancelUnavailableTransfer();
     if (!visible) return;
     if (!this.transferTask) {
+      if (!this.transferQueue.length || this.meeting || this.deployTask || this.floorBusy()) return;
       this.transferQueue = this.transferQueue.filter(event =>
-        event.at >= this.time - transferLifetime && !this.shownTransfers.has(event.id));
+        event.at >= this.time - transferLifetime && this.currentTransfer(event) && !this.shownTransfers.has(event.id));
       const index = this.transferQueue.findIndex(event => event.at <= this.time &&
         this.canSendTransfer(this.actors.get(event.fromId)) && this.canReceiveTransfer(this.actors.get(event.toId)));
       if (index < 0) return;
@@ -950,9 +980,7 @@ export class OfficeMotion {
       if (!this.deploymentQueue.length) return;
       // Start only once printing, reviews and conversations have cleared.
       // An unrelated review later on need not interrupt the walk.
-      if (this.meeting || this.reviewVisit || this.verdictPending || this.checkIn ||
-          this.scheduledCheckIn?.endsAt > this.time || this.escort || this.visit || this.queue.length ||
-          [...this.actors.values()].some(actor => actor.arrival || actor.person.handoff || actor.person.printed)) return;
+      if (this.meeting || this.transferTask || this.floorBusy()) return;
       this.deploymentQueue = this.deploymentQueue.filter(event =>
         event.at >= this.time - deploymentWindow && !this.shownDeployments.has(event.id));
       const index = this.deploymentQueue.findIndex(event => event.at <= this.time && this.canDeploy(this.actors.get(event.employeeId)));
@@ -980,6 +1008,60 @@ export class OfficeMotion {
     const next = deploymentNext[task.phase];
     if (next) this.setDeploymentPhase(actor, next);
     else this.finishDeployment(actor);
+  }
+
+  floorBusy() {
+    return this.reviewVisit || this.verdictPending || this.checkIn || this.scheduledCheckIn?.endsAt > this.time ||
+      this.escort || this.visit || this.queue.length || [...this.actors.values()].some(actor =>
+        actor.arrival || actor.person.handoff || actor.person.printed ||
+        ['queued', 'queued_review', 'reviewing', 'approaching'].includes(actor.person.status));
+  }
+
+  kickoffGuest(id) {
+    return this.meetingSeats.has(id) || this.pendingMeeting?.attendees.includes(id);
+  }
+
+  queueMeeting(event) {
+    if (typeof event?.id !== 'string' || !event.id || !Array.isArray(event.attendees) ||
+        !Array.isArray(event.lines) || !Number.isFinite(event.at) || event.at > this.time + 5000 ||
+        event.at < this.time - transferLifetime) return;
+    const active = this.meeting?.id === event.id;
+    if (!active && this.pendingMeeting?.id !== event.id && this.shownMeetings.has(event.id)) return;
+    const attendees = [...new Set(event.attendees)].filter(id => id !== 'codex' && this.people.has(id)).slice(0, 8);
+    const lines = event.lines.filter(line => typeof line?.text === 'string' && line.text.trim() &&
+      (line.actorId === 'codex' || attendees.includes(line.actorId)));
+    if (attendees.length < 2 || !lines.length) return;
+    const meeting = { ...event, attendees, lines };
+    if (active) this.setMeeting(meeting);
+    else {
+      if (this.pendingMeeting?.id !== event.id) this.resumeSlide = 0;
+      this.pendingMeeting = meeting;
+    }
+  }
+
+  updateMeeting(visible) {
+    if (!this.meeting && !this.pendingMeeting) return;
+    if (this.meeting && this.meeting.at < this.time - transferLifetime) this.setMeeting(null);
+    const busy = this.floorBusy() || this.transferTask || this.deployTask;
+    // Keep our place if a new hire, printout or review needs the floor.
+    if (this.meeting && (busy || this.meeting.attendees.some(id => !this.people.has(id)))) {
+      if (!this.pendingMeeting && busy) {
+        this.pendingMeeting = this.meeting;
+        this.resumeSlide = this.meetingElapsed;
+      }
+      this.setMeeting(null);
+    }
+    const event = this.pendingMeeting;
+    if (!event) return;
+    if (event.at < this.time - transferLifetime || event.attendees.some(id => !this.people.has(id))) {
+      this.pendingMeeting = null;
+      return;
+    }
+    if (!visible || busy || this.meeting || this.time < event.at) return;
+    this.pendingMeeting = null;
+    this.shownMeetings.add(event.id);
+    this.setMeeting(event);
+    this.meetingElapsed = this.resumeSlide;
   }
 
   setMeeting(meeting = null) {
@@ -1037,15 +1119,11 @@ export class OfficeMotion {
     if (!visible || !this.meeting || this.lead.action !== 'meeting-seated') return;
     const invited = [...this.meetingSeats.keys()].map(id => this.actors.get(id)).filter(Boolean);
     if (invited.some(actor => this.meetingSeat(actor) && actor.action !== 'meeting-seated')) return;
-    const seated = new Set(['codex', ...invited.filter(actor => actor.action === 'meeting-seated').map(actor => actor.id)]);
-    const lines = (this.meeting.lines ?? []).map((line, index) => ({ ...line, index }))
-      .filter(({ actorId, text }) => seated.has(actorId) && typeof text === 'string' && text.trim());
-    if (!lines.length) return;
-    // In a live discussion, wait at the newest slide until another person answers.
-    const position = Math.floor(this.meetingElapsed / 4);
-    const { actorId, text, index } = lines[this.meeting.live ? Math.min(position, lines.length - 1) : position % lines.length];
-    this.meetingLine = { actorId, text, index };
-    this.meetingElapsed = this.meeting.live ? Math.min(this.meetingElapsed + dt, lines.length * 4) : this.meetingElapsed + dt;
+    const index = Math.floor(this.meetingElapsed / slideSeconds);
+    const line = this.meeting.lines[index];
+    if (!line) return this.setMeeting(null);
+    this.meetingLine = { ...line, index };
+    this.meetingElapsed += dt;
   }
 
   setCheckIn(schedule) {
@@ -1060,7 +1138,7 @@ export class OfficeMotion {
     return actor && this.time < schedule.endsAt && canTakeBreak(actor.person) && !actor.arrival && !actor.leaving &&
       !actor.delivery && !this.lead.person.working && !this.meeting && !this.reviewVisit && !this.verdictPending &&
       !this.visit && !this.queue.length && !this.escort && !this.arrivalQueue.some(id => this.actors.get(id)?.arrival) &&
-      !this.deployTask && !this.hasTransfer(actor.id) && this.transferTask?.toId !== actor.id;
+      !this.deployTask && this.transferTask?.fromId !== actor.id && this.transferTask?.toId !== actor.id;
   }
 
   moveViaOffice(actor, end, action, avoid = null) {
@@ -1279,7 +1357,7 @@ export class OfficeMotion {
   }
 
   enqueue(id, action) {
-    if (action === 'Briefing' && this.payFor(id)) return;
+    if (action === 'Briefing' && (this.payFor(id) || this.kickoffGuest(id))) return;
     if (this.visit?.id === id && this.visit.action === action) return;
     const samePerson = this.queue.find(item => item.id === id && !item.pay);
     if (samePerson) {
@@ -1606,7 +1684,7 @@ export class OfficeMotion {
   availableForIdleScene(actor) {
     if (!actor || !canTakeBreak(actor.person) || actor.arrival || actor.leaving || actor.delivery) return false;
     const { id } = actor;
-    return !this.hasDeskVisit(actor) && !this.hasDeployment(id) && !this.hasTransfer(id) &&
+    return !this.hasDeskVisit(actor) && !this.hasDeployment(id) && !this.hasTransfer(id) && !this.kickoffGuest(id) &&
       this.transferTask?.toId !== id && !this.transferQueue.some(t => t.toId === id && t.at <= this.time);
   }
 
@@ -1706,7 +1784,8 @@ export class OfficeMotion {
   startBreak() {
     const guests = [...this.actors.values()].filter(actor =>
       actor.action !== 'pizza' && canTakeBreak(actor.person) && !actor.arrival && !actor.leaving && !actor.delivery && !this.hasDeskVisit(actor) &&
-      !this.meetingSeats.has(actor.id) && !this.hasDeployment(actor.id) && !this.hasTransfer(actor.id) &&
+      !this.kickoffGuest(actor.id) && !this.hasDeployment(actor.id) && !this.hasTransfer(actor.id) &&
+      this.transferTask?.toId !== actor.id && !this.transferQueue.some(t => t.toId === actor.id && t.at <= this.time) &&
       (this.coffee?.id !== actor.id || this.hasCoffeeBoost(actor)))
       .sort((a, b) => Number(this.hasCoffeeBoost(b)) - Number(this.hasCoffeeBoost(a)) ||
         (a.lastBreak ?? -1) - (b.lastBreak ?? -1) || a.person.seat - b.person.seat)
@@ -1849,6 +1928,7 @@ export class OfficeMotion {
     this.clock += dt;
     this.time = Math.max(now, this.time);
     this.printing = null;
+    this.updateMeeting(visible);
     this.updateCheckIn(visible);
     this.updatePizza(dt, visible);
     this.updateDeployment(dt, reduced, visible);
@@ -1908,7 +1988,12 @@ export class OfficeMotion {
       }
       actor.thought = ambientThought(actor, this.clock);
     }
-    if (this.transferTask?.phase === 'pass') this.actors.get(this.transferTask.toId).direction = 'east';
+    if (this.transferTask?.phase === 'pass') {
+      const recipient = this.actors.get(this.transferTask.toId);
+      recipient.receiving = true;
+      recipient.direction = 'east';
+      recipient.thought = '';
+    }
     this.updateCoffee(visible);
     this.updateBreak(visible);
     const review = this.reviewVisit;
