@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" shape-rendering="crispEdges">
+  <!-- A ginger cat keeping watch from a desktop terminal. -->
+  <path fill="#412c40" d="M3 2h26v2h2v20h-2v2h-9v2h5v3H7v-3h5v-2H3v-2H1V4h2z"/>
+  <path fill="#f3c68d" d="M3 4h26v20H3z"/>
+  <path fill="#fff3cd" d="M3 4h26v2H5v16H3z"/>
+  <path fill="#b48273" d="M3 23h26v1H3zM14 26h4v2h-4z"/>
+  <path fill="#50394c" d="M5 6h22v15H5z"/>
+  <path fill="#37283a" d="M5 6h22v2H7v13H5z"/>
+  <path fill="#fa9765" d="M8 11h2V9h2v2h2v1h4v-1h2V9h2v2h2v10H8z"/>
+  <path fill="#ffd797" d="M8 18h3v-1h3v-1h4v1h3v1h3v3H8z"/>
+  <path fill="#412c40" d="M11 14h2v3h-2zM19 14h2v3h-2zM15 17h2v2h-2z"/>
+  <path fill="#bc504d" d="M15 12h2v2h-2zM9 17h2v1H9zM21 17h2v1h-2zM24 22h3v1h-3z"/>
+</svg>

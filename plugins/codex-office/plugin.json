@@ -1,0 +1,10 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "codex-office",
+  "version": "0.1.0",
+  "description": "A live pixel-art office for this conversation's native Codex subagents.",
+  "author": { "name": "desm-it" },
+  "homepage": "https://desm-it.github.io/codex-office/",
+  "repository": "https://github.com/desm-it/codex-office",
+  "extensions": { "com.openai": { "requires_local_executor": true } }
+}

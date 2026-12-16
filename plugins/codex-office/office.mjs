@@ -1,0 +1,161 @@
+import { spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import { homedir } from 'node:os';
+import { readFile, mkdir, writeFile, unlink, readdir, realpath, stat } from 'node:fs/promises';
+import { dirname, join, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { OfficeFeed, validId } from './feed.mjs';
+
+const script = fileURLToPath(import.meta.url);
+const assets = join(dirname(script), 'viewer');
+const home = process.env.CODEX_HOME || join(homedir(), '.codex');
+const sessions = join(home, 'sessions');
+const threadId = process.env.CODEX_THREAD_ID;
+const cwd = await realpath(process.cwd());
+const key = createHash('sha256').update(JSON.stringify([cwd,threadId])).digest('hex');
+const runtime = join(homedir(), '.codex-office', 'run');
+const file = join(runtime, key + '.json');
+const types = { '.html':'text/html', '.css':'text/css', '.svg':'image/svg+xml', '.mjs':'text/javascript' };
+const [action = 'open', ...args] = process.argv.slice(2);
+
+async function serve() {
+  const feed = new OfficeFeed({ sessions, threadId, cwd });
+  await feed.snapshot();
+  const token = randomBytes(24).toString('hex');
+  const admin = randomBytes(32).toString('hex');
+  const base = '/' + token + '/';
+  const labels = new Map();
+  let title = '', host, busy, last = Date.now();
+  const files = new Map();
+  for (const name of await readdir(assets)) {
+    const mime = types[extname(name)];
+    if (mime) files.set(name, { mime, body: await readFile(join(assets, name)) });
+  }
+  const server = createServer(async (req,res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    const send = (code, data, mime = 'text/plain') => {
+      res.writeHead(code, { 'Content-Type': mime + '; charset=utf-8' });
+      res.end(data);
+    };
+    try {
+      if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== 'http://' + host) ||
+          req.headers['sec-fetch-site'] === 'cross-site' && req.headers['sec-fetch-mode'] !== 'navigate' ||
+          !req.url.startsWith(base)) return send(404, 'Not found');
+      const name = req.url.slice(base.length).split('?')[0] || 'index.html';
+      if (req.method === 'POST' && !req.headers.origin && req.headers.authorization === 'Bearer ' + admin) {
+        if (name === 'stop') { send(200,'Stopped'); return stop(); }
+        if (name === 'brief') {
+          let body = '';
+          req.setEncoding('utf8');
+          for await (const chunk of req) {
+            body += chunk;
+            if (body.length > 5000) return send(400, 'Brief too large');
+          }
+          const [main,...rows] = JSON.parse(body);
+          title = main.trim().slice(0,120);
+          for (const row of rows.slice(0,8)) {
+            const [name,role,task] = row.split('|').map(x => x.trim());
+            if (name && role && task) labels.set(name.toLowerCase(), { role: role.slice(0,36), task: task.slice(0,160) });
+          }
+          return send(200,'Brief updated');
+        }
+      }
+      if (req.method !== 'GET') return send(405, 'Read only');
+      if (name === 'state.json') {
+        last = Date.now();
+        busy ??= feed.snapshot().finally(() => { busy = null; });
+        const state = await busy;
+        const agents = state.agents.map(a => ({...a,...labels.get(a.name.toLowerCase())}));
+        return send(200, JSON.stringify({...state, task:title || state.task, agents}), 'application/json');
+      }
+      const resource = files.get(name);
+      if (!resource) return send(404, 'Not found');
+      last = Date.now();
+      send(200, resource.body, resource.mime);
+    } catch { send(503,'Waiting for the local conversation'); }
+  });
+  async function stop() {
+    server.close();
+    server.closeAllConnections();
+    try { if (JSON.parse(await readFile(file)).admin === admin) await unlink(file); } catch {}
+    process.exit(0);
+  }
+  process.once('SIGINT',stop);
+  process.once('SIGTERM',stop);
+  await new Promise((resolve,reject) => server.once('error',reject).listen(0,'127.0.0.1',resolve));
+  host = '127.0.0.1:' + server.address().port;
+  const info = { url: 'http://' + host + base, admin };
+  try { await writeFile(file, JSON.stringify(info), { flag:'wx', mode:0o600 }); }
+  catch (err) { server.close(); throw err; }
+  setInterval(() => { if (Date.now() - last > 300_000) stop(); }, 15000).unref();
+  process.send?.({ready:true});
+  process.disconnect?.();
+}
+
+async function current() {
+  let info;
+  try { info = JSON.parse(await readFile(file)); }
+  catch { return null; }
+  if (!/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{48}\/$/.test(info.url) || !/^[0-9a-f]{64}$/.test(info.admin)) return null;
+  try {
+    const r = await fetch(info.url+'state.json', {redirect:'error', signal:AbortSignal.timeout(6000)});
+    if (!r.ok) throw Error('The saved office is unavailable. Reopen after the conversation is available.');
+    const state = await r.json();
+    if (state.session !== createHash('sha256').update(threadId).digest('hex').slice(0,20)) throw Error('Wrong office.');
+    return info;
+  } catch (e) {
+    if (e.cause?.code === 'ECONNREFUSED') return null;
+    throw e;
+  }
+}
+
+async function launch() {
+  const lock = file + '.lock';
+  for (let i=0; ; i++) {
+    try { await writeFile(lock,'',{flag:'wx',mode:0o600}); break; }
+    catch (e) {
+      if (e.code !== 'EEXIST' || i>120) throw Error('Office is busy. Please retry.');
+      if (Date.now() - (await stat(lock).catch(()=>({mtimeMs:Date.now()}))).mtimeMs > 30000) await unlink(lock).catch(()=>{});
+      await sleep(100);
+    }
+  }
+  try {
+    const info = await current();
+    if (info) return info;
+    await unlink(file).catch(()=>{});
+    // One read-only viewer process. No model invocation, CLI worker or login service.
+    const child = spawn(process.execPath,[script,'serve'],{detached:true,stdio:['ignore','ignore','ignore','ipc']});
+    await new Promise((resolve,reject)=>{
+      child.once('error',reject);
+      child.once('exit',()=>reject(Error('Office could not start.')));
+      child.once('message', data=>data.ready ? resolve() : reject(Error(data.error)));
+    });
+    child.unref();
+    return current();
+  } finally { await unlink(lock).catch(()=>{}); }
+}
+
+async function main() {
+  if (!validId(threadId)) throw Error('Open this skill from a local Codex chat with a project folder.');
+  if (action === 'serve') return serve();
+  if (!['open','stop','brief','status'].includes(action)) throw Error('Use open, status, brief or stop.');
+  await mkdir(runtime, {recursive:true, mode:0o700});
+  const info = action === 'open' ? await launch() : await current();
+  if (!info) throw Error('This chat has no open office.');
+  if (action === 'open' || action === 'status') return console.log(info.url);
+  const r = await fetch(info.url+action, {method:'POST',headers:{Authorization:'Bearer '+info.admin},
+    body:JSON.stringify(args), redirect:'error',signal:AbortSignal.timeout(3000)});
+  if (!r.ok) throw Error('Office control failed.');
+  console.log(await r.text());
+}
+
+main().catch(error=>{
+  const message = error.code === 'ENOENT' ? 'Local session unavailable. Check the project and Codex session history.' : error.message;
+  if (process.send) process.send({ error:message },()=>process.exit(1));
+  else { console.error(message); process.exitCode = 1; }
+});

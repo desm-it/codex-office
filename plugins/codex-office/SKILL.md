@@ -1,0 +1,30 @@
+---
+name: codex-office
+description: Open or resume a live pixel-art office for this local Codex conversation and its native subagents. Use when the user asks for Codex Office, the office view, or to watch the team work.
+---
+
+# Codex Office
+
+The office is a local, read-only view of this conversation. Use native Codex subagents when delegation is requested and available. Keep all work visible in the Codex app. Never use codex exec, a headless model client, an API worker, or a simulated hire. Opening Office alone does not request any work or workers.
+
+## Open or resume
+
+1. Use the current project's actual working directory. Find open.sh next to this SKILL.md and run it by absolute path using `sh "/absolute/path/to/open.sh" open`. Do not change directory to the skill. The launcher uses the current CODEX_THREAD_ID and local session files. Keep those permissions. If access is blocked or metadata is unavailable, explain the issue. Never guess a thread, search other conversations or weaken the sandbox.
+2. Open the returned loopback URL in this conversation with the Codex app's open_in_codex tool, target `{ "type": "browser", "url": "<returned URL>" }` and placement `"right"`. Reuse the tab if already open. When panel access is unavailable, give the user the private link in this chat. Keep it out of source, public output and external services. Leave the office open while working.
+3. For an open-only request, confirm briefly. An empty office means no native subagents have been observed yet. If the user included a task, proceed with it.
+
+## Coordinate real assignments
+
+When asked to split work, use the app's native subagent tools. Give each independent assignment a distinct short name and a clear responsibility. Reuse an existing agent on follow-up where practical. Respect the project's instructions and the user's scope.
+
+Label the real team after spawning. From the same working directory run the following command using the actual launcher path and names. Each extra argument is a single string containing the native agent name, role and concise task, separated by vertical bars. Use safe argument quoting. Use public-safe summaries only, without private code, paths, credentials or user prompts.
+
+```sh
+sh "/absolute/path/to/open.sh" brief 'Fix the navigation' 'Maya|Designer|Review spacing' 'Sam|Engineer|Fix keyboard focus'
+```
+
+This updates labels in memory. It never creates an agent. The viewer follows actual starts, updates and completions automatically. Review the work before reporting success. An animation does not establish approval or deployment. If the app cannot spawn subagents, report this and leave the office empty.
+
+## Close
+
+When the user asks to close this office, run the launcher with `stop` in the same project and chat. This stops only the viewer. Closing the tab also lets the local viewer time out after five minutes without polling. A different chat opens a separate office.

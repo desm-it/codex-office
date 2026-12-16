@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#e9dcc8">
+  <title>Codex Office</title>
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./crew.css">
+  <script type="module" src="./office.mjs"></script>
+</head>
+<body>
+  <div class="office-layout">
+  <main class="game" aria-label="Codex Office">
+    <header class="game-top">
+      <h1>Codex Office</h1>
+      <div class="top-right">
+        <span id="headcount" class="headcount" aria-label="Occupied employee desks"></span>
+        <span id="connection" class="connection live-indicator" role="status"><i aria-hidden="true"></i><span>Connecting</span></span>
+      </div>
+    </header>
+    <div class="scene" id="scene">
+      <canvas id="office-map" role="img" aria-label="Animated office with Codex in the glass corner and eight labeled employee desks"></canvas>
+      <div id="hotspots" class="hotspots"></div>
+    </div>
+    <footer class="office-bar">
+      <strong id="project">Codex</strong>
+      <span id="summary" role="status"></span>
+    </footer>
+  </main>
+
+  <section class="crew" aria-labelledby="crew-title" hidden>
+    <h2 id="crew-title">Crew</h2>
+    <div id="crew-grid" class="crew-grid"></div>
+  </section>
+  </div>
+  <dialog id="desk-detail" aria-labelledby="detail-name">
+    <div class="detail-heading">
+      <div id="detail-identity"></div>
+      <form method="dialog"><button class="close-button" aria-label="Close employee desk" autofocus>×</button></form>
+    </div>
+    <div class="detail-scroll">
+      <div id="detail-assignment" class="detail-assignment"></div>
+      <pre id="detail-work"></pre>
+    </div>
+  </dialog>
+  <noscript>Enable JavaScript to use the local office.</noscript>
+</body>
+</html>
