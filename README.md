@@ -7,7 +7,7 @@
   <a href="https://desm-it.github.io/codex-office/">Website</a> ·
   <a href="https://desm-it.github.io/codex-office/demo/">Try the live demo</a> ·
   <a href="#install">Install</a> ·
-  <a href="https://github.com/desm-it/codex-office/releases/latest">Releases</a>
+  <a href="https://github.com/desm-it/codex-office/releases/latest?source=install">Releases</a>
 </p>
 
 [![An eight-person demo crew building a transit planner in Codex Office](docs/images/overview.png)](https://desm-it.github.io/codex-office/demo/)
@@ -20,10 +20,10 @@ Give Codex a task, ask it to split the work, and watch the same subagents you se
 
 **macOS preview** · Local Codex project chat · No separate Codex CLI, API key, npm install or login service.
 
-Paste this into the Codex app to install the [latest stable release](https://github.com/desm-it/codex-office/releases/latest). Review the files and approve installation if prompted.
+Paste this into the Codex app to install the [latest stable release](https://github.com/desm-it/codex-office/releases/latest?source=install). Review the files and approve installation if prompted.
 
 ```text
-Install the codex-office skill from https://github.com/desm-it/codex-office/releases/latest/download/codex-office.zip into ~/.agents/skills/codex-office. Verify the ZIP against SHA256SUMS from the same release and inspect the skill before installing. Keep my projects unchanged.
+Install the codex-office skill from https://github.com/desm-it/codex-office/releases/latest/download/codex-office.zip?source=install into ~/.agents/skills/codex-office. Verify the ZIP against https://github.com/desm-it/codex-office/releases/latest/download/SHA256SUMS?source=install and inspect the skill before installing. Keep my projects unchanged.
 ```
 
 Open a fresh local project chat. Type **`$codex-office`** or search for **codex-office** in the slash menu. Restart the desktop app if the skill hasn't appeared yet.
@@ -38,7 +38,7 @@ Opening the office alone creates no agents. Give assignments in chat. Ask Codex 
 <details>
 <summary><b>Install manually or update</b></summary>
 
-1. Download [codex-office.zip](https://github.com/desm-it/codex-office/releases/latest/download/codex-office.zip) and [SHA256SUMS](https://github.com/desm-it/codex-office/releases/latest/download/SHA256SUMS). Run `LC_ALL=C shasum -a 256 -c SHA256SUMS` in the download folder. Continue only if it prints `codex-office.zip: OK`.
+1. Download [codex-office.zip](https://github.com/desm-it/codex-office/releases/latest/download/codex-office.zip?source=install) and [SHA256SUMS](https://github.com/desm-it/codex-office/releases/latest/download/SHA256SUMS?source=install). Run `LC_ALL=C shasum -a 256 -c SHA256SUMS` in the download folder. Continue only if it prints `codex-office.zip: OK`.
 2. Unzip it and inspect [the skill](plugins/codex-office/SKILL.md), [launcher](plugins/codex-office/open.sh) and [viewer service](plugins/codex-office/office.mjs). In Finder press ⇧⌘G, enter `~/.agents/skills` and create the folder if needed.
 3. Put the **codex-office** directory inside it. The resulting path should be `~/.agents/skills/codex-office/SKILL.md`. To update, stop any open viewers and replace just this skill folder.
 4. Start a new local chat. For troubleshooting, [Codex skill discovery](https://learn.chatgpt.com/docs/build-skills) explains personal and project skills.
@@ -55,7 +55,7 @@ If you already use the Codex CLI, you can install the [marketplace plugin](.agen
 For both installation and updates, run these commands in Terminal. They resolve GitHub's latest stable release and pin the marketplace to that tag.
 
 ```sh
-release=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/desm-it/codex-office/releases/latest) &&
+release=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/desm-it/codex-office/releases/latest?install=$(date +%s)") &&
 codex plugin marketplace add desm-it/codex-office --ref "${release##*/}" &&
 codex plugin add codex-office@desm-it
 ```
