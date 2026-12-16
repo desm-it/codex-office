@@ -1,26 +1,30 @@
 <p align="center">
   <img src="docs/images/mark.svg" width="72" alt="Pixel office cat">
 </p>
-<h1 align="center">Codex Office</h1>
+<h1 align="center">Live Desks for Codex</h1>
 <p align="center"><b>Watch your Codex subagents at work beside your chat.</b></p>
 <p align="center">
-  <a href="https://desm-it.github.io/codex-office/">Website</a> ·
-  <a href="https://desm-it.github.io/codex-office/demo/?v=0.1.7">Try the live demo</a> ·
+  <a href="https://desm-it.github.io/codex-office/demo/?v=0.1.7">Try the interactive demo</a> ·
+  <a href="https://desm-it.github.io/codex-office/">Quick-start guide</a> ·
   <a href="#install">Install</a> ·
   <a href="https://github.com/desm-it/codex-office/releases/latest?source=office-017">Releases</a>
 </p>
 
 [![Click for demo — some of the River Line team are at work while others take a break](docs/images/overview-demo.png)](https://desm-it.github.io/codex-office/demo/?v=0.1.7)
 
-Give Codex Office a task in chat. Codex plans the work, delegates it to native subagents and checks their deliveries. The same subagents you see in the app walk into the office, take a desk and get to work. Open a desk to see the file an agent is reading, the code they just changed or the latest draft of a design.
+## Quick start
 
-**One local chat per office.** Each office seats Codex and up to eight native subagents. Open another project or conversation without moving the first crew. Look out for the cat and the goldfish.
+1. **Visit River Line.** [Open the interactive demo](https://desm-it.github.io/codex-office/demo/?v=0.1.7) and meet a fictional team building a train planner. The demo runs in your browser without an install.
+2. **Follow a test from Kit’s desk.** Click Kit’s desk on the floor or the arrow on Kit’s card. Around 21 seconds in, a keyboard focus check fails. Watch the test results update as all four checks pass on the next run. Open another desk to see a design draft or a code change.
+3. **Try the same thing in a project of your own.** [Install the skill](#install) and open a fresh local project chat in the Codex desktop app on macOS. Invoke `$codex-office` and ask Codex to assign two native subagents a read-only review. Open their desks to follow the work as Codex records it.
+
+The installed viewer opens beside your chat under the name **Codex Office**. Each office follows one local conversation with space for Codex and up to eight subagents. The app controls subagent availability.
 
 **New in v0.1.7** · Codex [checks who’s available throughout the project](#how-codex-chooses-the-team). On a website build, a designer and developer can work in parallel. As teammates finish, Codex gives them the next suitable task or brings in a missing specialist. No project `AGENTS.md` is required. [Update an existing office](#update).
 
 ## Install
 
-**macOS preview** · Local Codex project chat · No separate Codex CLI, API key, npm install or login service.
+**macOS preview for local Codex project chats.** Use the Codex desktop app with native subagents available in your chat. The standalone skill needs no separate Codex CLI, API key or npm install.
 
 Paste this into the Codex app to install the [latest stable release](https://github.com/desm-it/codex-office/releases/latest?source=office-017). Review the files and approve installation if prompted.
 
@@ -232,6 +236,6 @@ To uninstall, ask Codex to close each office, then remove only `~/.agents/skills
 
 Run `node --test` from the repository root with Node 20+. Tests use temporary homes and synthetic session files. Run `sh scripts/package.sh` to refresh the Pages demo and produce the ZIP and checksum in `dist/`. The demo also works by serving `docs/` with any local static server and opening `/demo/`.
 
-Inspired by [Pixel Office](https://github.com/frankshane/pixel-office) and its local browser approach. Codex Office uses its own game artwork and follows a specific conversation.
+Inspired by [Pixel Office](https://github.com/frankshane/pixel-office) and its local browser approach. Live Desks for Codex uses its own game artwork and follows a specific conversation.
 
 An independent project by [desm-it](https://github.com/desm-it). Unaffiliated with OpenAI.

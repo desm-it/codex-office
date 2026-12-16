@@ -4,20 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#fff1d9">
-  <meta name="description" content="See your native Codex subagents at work in a pixel art office beside your chat. A local viewer with a desk for each teammate.">
-  <meta property="og:title" content="Codex Office">
-  <meta property="og:description" content="A pixel art office for the agents working in your Codex conversation.">
+  <meta name="description" content="Try the River Line demo, then follow your native Codex subagents from a pixel art office beside your local project chat on macOS.">
+  <meta property="og:title" content="Live Desks for Codex">
+  <meta property="og:description" content="Open a desk to follow code changes, design drafts and test results. Try the interactive River Line demo in your browser.">
   <meta property="og:image" content="https://desm-it.github.io/codex-office/images/overview.png?v=0.1.7">
   <meta property="og:type" content="website">
-  <title>Codex Office · A pixel art office for your agents</title>
+  <link rel="canonical" href="https://desm-it.github.io/codex-office/">
+  <meta property="og:url" content="https://desm-it.github.io/codex-office/">
+  <title>Live Desks for Codex · Watch subagents on macOS</title>
   <link rel="icon" type="image/svg+xml" href="./images/mark.svg?v=0.1.7">
-  <link rel="stylesheet" href="./site.css?v=0.1.7">
+  <link rel="stylesheet" href="./site.css?v=quick-start">
 </head>
 <body>
   <header class="wrap masthead">
-    <a class="brand" href="./"><img src="./images/mark.svg?v=0.1.7" alt="" width="44" height="44">Codex Office</a>
+    <a class="brand" href="./"><img src="./images/mark.svg?v=0.1.7" alt="" width="44" height="44">Live Desks for Codex</a>
     <nav aria-label="Main">
-      <a href="#how">How it works</a>
+      <a href="#how">Quick start</a>
       <a href="https://github.com/desm-it/codex-office">GitHub <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="M4 3h9v9m0-9L3 13" fill="none" stroke="currentColor" stroke-width="2"/></svg></a>
     </nav>
   </header>
@@ -25,12 +27,12 @@
   <main>
     <div class="wrap hero">
       <div class="intro">
-        <p class="label"><span class="signal" aria-hidden="true"></span>For the Codex app</p>
-        <h1>Your agents,<br><em>at work.</em></h1>
-        <p class="lede">A read-only pixel art office beside your Codex chat. Watch your native subagents share ideas, build features and test their work.</p>
+        <p class="label"><span class="signal" aria-hidden="true"></span>For the Codex desktop app on macOS</p>
+        <h1>Live Desks<br> <em>for Codex</em></h1>
+        <p class="lede">Open a desk to see what your Codex subagents are building and testing. Try it first with a fictional team making a train planner.</p>
         <div class="links">
-          <a class="button" href="#install">Get Codex Office <span aria-hidden="true">→</span></a>
-          <a class="demo" href="./demo/?v=0.1.7"><svg aria-hidden="true" viewBox="0 0 12 14" width="12" height="14"><path fill="currentColor" d="M0 0h3v2h3v2h3v2h3v2H9v2H6v2H3v2H0z"/></svg>Try the demo</a>
+          <a class="button" href="./demo/?v=0.1.7">Try the interactive demo <span aria-hidden="true">→</span></a>
+          <a class="setup-link" href="#install">Set up in Codex</a>
         </div>
       </div>
       <a class="station" href="./demo/?v=0.1.7" aria-label="Open the interactive office demo">
@@ -50,47 +52,48 @@
       <div class="wrap teamwork">
         <div class="story">
           <div>
-            <p class="label">New in v0.1.7</p>
-            <h2 id="crew-heading">Next stop, River Line.</h2>
+            <p class="label">Step 1</p>
+            <h2 id="crew-heading">Meet the River Line team</h2>
           </div>
-          <p>Try the <a href="./demo/?v=0.1.7">interactive demo</a> to follow a fictional team building a train planner. Watch the tests run, then see how the team handles a tight connection.</p>
+          <p><a href="./demo/?v=0.1.7">Open the demo</a> in your browser. Codex briefs the crew on a fictional train planner, then the team heads to their desks. The demo needs no installation.</p>
         </div>
         <figure>
           <a href="./images/qa.png?v=0.1.7" aria-label="Enlarge Kit’s two keyboard test runs">
             <img src="./images/qa.png?v=0.1.7" width="1440" height="600" alt="Kit sees three passing keyboard tests and one failure. All four pass on the next run.">
           </a>
-          <figcaption>01 · A second try</figcaption>
-          <p>Keyboard focus fails to return to the search field. Kit’s screen shows which test failed and when it passes on the next run.</p>
+          <figcaption>Kit’s keyboard tests</figcaption>
+          <p>Focus fails to return to the search field. Kit’s screen shows which check failed and when it passes on the next run.</p>
         </figure>
         <figure>
           <a href="./images/release.png?v=0.1.7" aria-label="Enlarge the release celebration">
             <img src="./images/release.png?v=0.1.7" width="1440" height="600" alt="Confetti pops beside the rack as Codex congratulates Kit and Juno cheers.">
           </a>
-          <figcaption>02 · A release</figcaption>
+          <figcaption>Release celebration</figcaption>
           <p>After review, Codex confirms a successful deployment. Kit plugs a USB stick into the rack and the team cheers. The viewer itself can’t deploy code.</p>
         </figure>
         <figure class="brainstorm">
           <a href="./images/discussion.png?v=0.1.7" aria-label="Enlarge Zoe’s contribution">
             <img src="./images/discussion.png?v=0.1.7" width="1440" height="600" loading="lazy" alt="Zoe suggests adding the walking time so riders do not have to rely on color.">
           </a>
-          <figcaption>03 · A brainstorm</figcaption>
+          <figcaption>Transfer signs brainstorm</figcaption>
           <p>How should a station sign show a tight connection? Aya suggests a gold arrow. Zoe wants riders to see how long the walk takes.</p>
         </figure>
         <figure class="brainstorm">
           <a href="./images/decision.png?v=0.1.7" aria-label="Enlarge the team’s decision">
             <img src="./images/decision.png?v=0.1.7" width="1440" height="600" loading="lazy" alt="The final slide pairs the arrow with a four-minute walk label.">
           </a>
-          <figcaption>04 · A decision</figcaption>
+          <figcaption>Final sign design</figcaption>
           <p>The sign gets both an arrow and a four-minute walk label. In your office, Codex can show short summaries of the team’s contributions and final decision.</p>
         </figure>
       </div>
       <div class="wrap tour">
         <div class="story">
-          <p class="label">Live previews</p>
-          <h2>Open a desk.<br>See the work.</h2>
-          <p>The tiny desk monitors mirror the code, drawings and test results on each card. Click the arrow on a card to see the details.</p>
+          <p class="label">Step 2</p>
+          <h2>Follow a test from Kit’s desk</h2>
+          <p>Click Kit’s desk on the floor or the arrow on Kit’s card. Around 21 seconds into the demo, one keyboard check fails. Keep the desk open and watch all four pass on the next run.</p>
           <p>Codex presents <a href="./images/brainstorm.png?v=0.1.7">the assignments</a> at kickoff. Watch Aya <a href="./images/handoff.png?v=0.1.7">hand her design to Juno</a>. Private messages travel in sealed envelopes.</p>
-          <p>Typing replays actual edits as Codex records them. It stops when someone leaves their desk, even for a coffee break.</p>
+          <p>Try Juno’s desk next to see a code change. In a real project, these previews update as Codex records edits and supported test results.</p>
+          <p><a href="#install">Try it in your own project ↓</a></p>
         </div>
         <figure class="work-samples">
           <a href="./images/cards.png?v=0.1.7" aria-label="Enlarge the three demo cards">
@@ -125,11 +128,15 @@
     </section>
     <section class="wrap setup" id="install" aria-labelledby="install-heading">
       <div>
-        <p class="label">Local setup · macOS</p>
-        <h2 id="install-heading">Open your office.</h2>
-        <p>Paste the prompt into the Codex app and review the skill before installing. No separate Codex CLI or API key needed.</p>
-        <p>Type <code>$codex-office</code> in a fresh local project chat. Ask Codex to split a task when you’re ready. Opening the office alone creates no workers.</p>
-        <p class="staffing">The skill helps Codex <a href="https://github.com/desm-it/codex-office#how-codex-chooses-the-team">keep ready work staffed</a> and choose an available model tier for each task’s complexity. No project <code>AGENTS.md</code> is required.</p>
+        <p class="label">Step 3</p>
+        <h2 id="install-heading">Open desks in your own project</h2>
+        <p>Use the Codex desktop app on macOS with a local project chat and native subagents available. The standalone skill needs no separate CLI or API key.</p>
+        <ol class="setup-steps">
+          <li>Paste the install prompt into Codex and review the skill before approving installation.</li>
+          <li>Start a fresh local chat in a project. Type <code>$codex-office</code> and ask Codex to open the viewer. It opens under the name <strong>Codex Office</strong>.</li>
+          <li>Ask two subagents to do a read-only review. Have one map a user flow and the other check how the tests cover it. Open their desks to follow the work.</li>
+        </ol>
+        <p class="staffing">You can see local file excerpts and diagnostics at a desk. Check what’s visible before sharing your screen. <a href="https://github.com/desm-it/codex-office#how-it-works">How the local viewer works</a></p>
         <div class="downloads">
           <a href="https://github.com/desm-it/codex-office/releases/latest/download/codex-office.zip?source=office-017">Download latest ZIP <span aria-hidden="true">↓</span></a>
           <a href="https://github.com/desm-it/codex-office#install">Manual installation <span aria-hidden="true">↗</span></a>
